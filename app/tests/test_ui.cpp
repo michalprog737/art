@@ -13,7 +13,8 @@
 // Klika w prawdziwe okno programu i sprawdza skutki.
 class T : public QObject {
     Q_OBJECT
-    QTemporaryDir dir; QString raw; std::unique_ptr<QQmlApplicationEngine> en; QQuickWindow *w = nullptr; Document *doc = nullptr; Viewport *view = nullptr; PhotoModel *lib = nullptr;
+    QTemporaryDir dir{QDir::currentPath() + "/lico-test-XXXXXX"}; // nie w ukrytym AppData
+    QString raw; std::unique_ptr<QQmlApplicationEngine> en; QQuickWindow *w = nullptr; Document *doc = nullptr; Viewport *view = nullptr; PhotoModel *lib = nullptr;
     static QQuickItem *find(QQuickItem *i, const QString &n) { if (i->objectName() == n) return i; for (auto *c : i->childItems()) if (auto *r = find(c, n)) return r; return nullptr; }
     QQuickItem *item(const char *n) { return find(w->contentItem(), QString::fromLatin1(n)); }
     QPoint at(QQuickItem *i, double fx, double fy) { return i->mapToScene({i->width() * fx, i->height() * fy}).toPoint(); }
@@ -63,9 +64,9 @@ private slots:
         const QImage dark = Thumbs::get(doc->path()), plain = Thumbs::get(lib->urlAt(0).toLocalFile()); QVERIFY(!dark.isNull()); QCOMPARE(dark.size(), plain.size()); const QPoint p(dark.width() * 3 / 4, dark.height() / 4); QVERIFY(qGray(dark.pixel(p)) + 40 < qGray(plain.pixel(p)));
     }
     void stripAndKeysSwitchPhotos() { QTest::keyClick(w, Qt::Key_PageDown); QCOMPARE(doc->name(), QStringLiteral("DSC4.dng")); QTest::keyClick(w, Qt::Key_PageUp); QCOMPARE(doc->name(), QStringLiteral("DSC3.dng")); auto *s = item("strip"); QTRY_VERIFY(!s->property("moving").toBool()); QTest::mouseClick(w, Qt::LeftButton, {}, s->mapToScene({20, 40}).toPoint()); QCOMPARE(doc->name(), QStringLiteral("DSC1.dng")); QTRY_VERIFY_WITH_TIMEOUT(!doc->busy(), 30000); QCOMPARE(doc->param("exposure"), 0.0); }
-    void newFilesAppear() { QVERIFY(QFile::copy(raw, lib->folder() + "/DSC6.dng")); QTRY_COMPARE(lib->total(), 7); QVERIFY(QFile::remove(lib->folder() + "/DSC6.dng")); QTRY_COMPARE(lib->total(), 6); QCOMPARE(lib->data(lib->index(1), PhotoModel::Rating).toInt(), 4); }
+    void newFilesAppear() { QVERIFY(QFile::copy(raw, lib->folder() + "/DSC6.dng")); QTRY_COMPARE(lib->total(), 7); QTRY_VERIFY(QFile::remove(lib->folder() + "/DSC6.dng")); /* Windows: plik bywa chwilowo zajęty odczytem */ QTRY_COMPARE(lib->total(), 6); QCOMPARE(lib->data(lib->index(1), PhotoModel::Rating).toInt(), 4); }
     void folderRemembered() { const QString f = lib->folder(); en.reset(); start(); lib->restore(); QCOMPARE(lib->folder(), f); QTRY_COMPARE(lib->data(lib->index(1), PhotoModel::Rating).toInt(), 4); FolderModel t; const int r = t.reveal(f); QVERIFY(r >= 0); QCOMPARE(t.data(t.index(r), FolderModel::Path).toString(), f); }
-    void unreadableFile() { const QString p = lib->folder() + "/zepsuty.arw"; { QFile f(p); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("to nie jest RAW"); } QTRY_COMPARE(lib->total(), 7); QVERIFY(Thumbs::get(p).isNull()); const int r = lib->rowOf(p); QVERIFY(r >= 0); QSignalSpy s(doc, &Document::message); QMetaObject::invokeMethod(w, "openRow", Q_ARG(QVariant, r)); QVERIFY(s.wait(5000)); QVERIFY(!doc->ready()); QVERIFY(QFile::remove(p)); }
+    void unreadableFile() { const QString p = lib->folder() + "/zepsuty.arw"; { QFile f(p); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("to nie jest RAW"); } QTRY_COMPARE(lib->total(), 7); QVERIFY(Thumbs::get(p).isNull()); const int r = lib->rowOf(p); QVERIFY(r >= 0); QSignalSpy s(doc, &Document::message); QMetaObject::invokeMethod(w, "openRow", Q_ARG(QVariant, r)); QVERIFY(s.wait(5000)); QVERIFY(!doc->ready()); QTRY_VERIFY(QFile::remove(p)); }
     void cleanupTestCase() { en.reset(); }
 };
 QTEST_MAIN(T)

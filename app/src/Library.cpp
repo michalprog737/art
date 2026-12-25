@@ -94,8 +94,13 @@ void FolderModel::toggle(int row) {
     emit dataChanged(index(row), index(row), {Expanded});
 }
 int FolderModel::reveal(const QString &path) {
+#ifdef Q_OS_WIN
+    constexpr auto CS = Qt::CaseInsensitive;
+#else
+    constexpr auto CS = Qt::CaseSensitive;
+#endif
     for (int guard = 0; guard < 64; guard++) { int best = -1; // najgłębszy widoczny przodek
-        for (int i = 0; i < int(m_rows.size()); i++) { const QString &p = m_rows[i].path; if (p == path) return i; const QString pre = p.endsWith('/') ? p : p + u'/'; if (path.startsWith(pre) && (best < 0 || p.size() > m_rows[best].path.size())) best = i; }
+        for (int i = 0; i < int(m_rows.size()); i++) { const QString &p = m_rows[i].path; if (p.compare(path, CS) == 0) return i; const QString pre = p.endsWith('/') ? p : p + u'/'; if (path.startsWith(pre, CS) && (best < 0 || p.size() > m_rows[best].path.size())) best = i; }
         if (best < 0 || m_rows[best].open) return -1; toggle(best); }
     return -1;
 }
