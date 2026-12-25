@@ -2,6 +2,7 @@
 #include "Sidecar.h"
 #include <QColorSpace>
 #include <QJsonArray>
+#include <QRandomGenerator>
 #include <QtTest>
 // Plik testowy: tests/make_dng.py; ścieżka w zmiennej LICO_TEST_RAW
 class T : public QObject {
@@ -63,6 +64,11 @@ private slots:
         const Sidecar s = Sidecar::load(p); QCOMPARE(s.rating(), 3); Edit g = s.edit(p, Develop()); QVERIFY(g.layers[4].mask); std::vector<float> a(1000), b(1000); for (int y : {100, 350, 600}) { k.mask()->row(y, 1000, 700, a.data()); g.layers[4].mask->row(y, 1000, 700, b.data()); QVERIFY(a == b); } g.layers[4].mask = e.layers[4].mask; QVERIFY(g == e);
         { QFile f(Mask::pathFor(p)); QVERIFY(f.open(QIODevice::ReadWrite)); f.resize(f.size() / 2); } g = s.edit(p, Develop()); QCOMPARE(g.layers.size(), size_t(5)); QVERIFY(!g.layers[4].mask); // uszkodzony plik masek nie psuje reszty
         const auto big = k.mask()->resized({500, 350}); big->row(50, 500, 350, a.data()); QVERIFY(a[50] > .3); QVERIFY(Mask::save(p, {})); QVERIFY(!QFile::exists(Mask::pathFor(p)));
+    }
+    void displayMatchesExport() { // kolory na monitorze liczone jak w eksporcie, także nasycone
+        const auto D = Output::display({}); QVERIFY(D.matrix); QRandomGenerator r(7); const int K = 20000; QImage q(K, 1, QImage::Format_RGBX64); auto *p = reinterpret_cast<quint16 *>(q.bits()); for (int i = 0; i < K; i++) { const double a = r.generateDouble(); for (int c = 0; c < 3; c++) p[i * 4 + c] = quint16(65535 * std::min(1., a * (i % 2 ? .75 + .5 * r.generateDouble() : 1.2 * r.generateDouble()))); p[i * 4 + 3] = 65535; }
+        const QImage e = Output::toSrgb(q); double worst = 0; for (int i = 0; i < K; i++) for (int c = 0; c < 3; c++) { double l = 0; for (int k = 0; k < 3; k++) l += D.m[c * 3 + k] * std::pow(p[i * 4 + k] / 65535., 2.2); const double f = std::pow(std::clamp(l, 0., 1.), 1 / 2.2) * (D.TRC - 1); const int j = std::min(int(f), D.TRC - 2); const double s = D.trc[j * 3 + c] + (D.trc[j * 3 + 3 + c] - D.trc[j * 3 + c]) * (f - j); worst = std::max(worst, std::abs(s * 255 - e.constScanLine(0)[i * 3 + c])); } QVERIFY2(worst < 1.5, qPrintable(QString::number(worst)));
+        QVERIFY(Output::display(Output::iccProfile(Output::AdobeRGB)).matrix); const auto bad = Output::display("uszkodzony profil"); QVERIFY(!bad.matrix && bad.lut.size() == size_t(Output::LUT3D) * Output::LUT3D * Output::LUT3D * 4);
     }
     void badFile() { QTemporaryFile f; QVERIFY(f.open()); f.write("nie raw"); f.flush(); QString e; QVERIFY(!RawLoader::load(f.fileName(), false, &e)); QVERIFY(!e.isEmpty()); QVERIFY(!RawLoader::load(QStringLiteral("/brak/pliku.arw"), true, &e)); }
 };

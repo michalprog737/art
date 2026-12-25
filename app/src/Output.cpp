@@ -23,24 +23,37 @@ QByteArray iccProfile(Space s) {
     if (s == ProPhoto) return rgbProfile("ProPhoto RGB compatible", D50, {{0.7347, 0.2653, 1}, {0.1596, 0.8404, 1}, {0.0366, 0.0001, 1}}, 1.8);
     return dump(cmsCreate_sRGBProfile());
 }
-struct Xf { // przekształcenie barw; NOCACHE = bezpieczne wielowątkowo
+struct Xf { // przekształcenie barw; NOCACHE = bezpieczne wielowątkowo, NOOPTIMIZE = bez uproszczenia do tablicy, które psuło nasycone kolory
     cmsHTRANSFORM t = nullptr;
     Xf(const QByteArray &dst, cmsUInt32Number in, cmsUInt32Number out) {
         QByteArray w = workProfile(); auto a = cmsOpenProfileFromMem(w.constData(), w.size()), b = cmsOpenProfileFromMem(dst.constData(), dst.size());
-        if (a && b && cmsGetColorSpace(b) == cmsSigRgbData) t = cmsCreateTransform(a, in, b, out, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION | cmsFLAGS_HIGHRESPRECALC);
+        if (a && b && cmsGetColorSpace(b) == cmsSigRgbData) t = cmsCreateTransform(a, in, b, out, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION | cmsFLAGS_NOOPTIMIZE);
         if (a) cmsCloseProfile(a); if (b) cmsCloseProfile(b);
     }
     ~Xf() { if (t) cmsDeleteTransform(t); }
 };
 std::vector<uint16_t> displayLut(const QByteArray &icc) {
-    constexpr int N = 33; std::vector<float> in(N * N * N * 3), out(in.size());
-    for (int b = 0, i = 0; b < N; b++) for (int g = 0; g < N; g++) for (int r = 0; r < N; r++) { in[i++] = r / 32.f; in[i++] = g / 32.f; in[i++] = b / 32.f; }
+    constexpr int N = LUT3D; std::vector<float> in(N * N * N * 3), out(in.size());
+    for (int b = 0, i = 0; b < N; b++) for (int g = 0; g < N; g++) for (int r = 0; r < N; r++) { in[i++] = r / float(N - 1); in[i++] = g / float(N - 1); in[i++] = b / float(N - 1); }
     auto x = std::make_unique<Xf>(icc.isEmpty() ? iccProfile(SRGB) : icc, TYPE_RGB_FLT, TYPE_RGB_FLT);
     if (!x->t) x = std::make_unique<Xf>(iccProfile(SRGB), TYPE_RGB_FLT, TYPE_RGB_FLT); // uszkodzony profil monitora
     cmsDoTransform(x->t, in.data(), out.data(), N * N * N);
-    std::vector<uint16_t> o(N * N * N * 4); auto put = [&](size_t i, float f) { qfloat16 h(std::clamp(f, 0.f, 1.f)); memcpy(&o[i], &h, 2); };
+    std::vector<uint16_t> o(N * N * N * 4); auto put = [&](size_t i, float f) { qfloat16 h(std::isfinite(f) ? std::clamp(f, -1.f, 2.f) : 0.f); memcpy(&o[i], &h, 2); };
     for (size_t i = 0; i < out.size() / 3; i++) { for (int c = 0; c < 3; c++) put(i * 4 + c, out[i * 3 + c]); put(i * 4 + 3, 1); }
     return o;
+}
+using M3 = std::array<double, 9>;
+static bool colorants(cmsHPROFILE p, M3 &m) { const cmsTagSignature t[] = {cmsSigRedColorantTag, cmsSigGreenColorantTag, cmsSigBlueColorantTag}; for (int i = 0; i < 3; i++) { auto *c = static_cast<cmsCIEXYZ *>(cmsReadTag(p, t[i])); if (!c) return false; m[i] = c->X; m[3 + i] = c->Y; m[6 + i] = c->Z; } return true; }
+Display display(const QByteArray &icc) {
+    Display d; const QByteArray mon = icc.isEmpty() ? iccProfile(SRGB) : icc, wrk = workProfile(); auto a = cmsOpenProfileFromMem(wrk.constData(), wrk.size()), b = cmsOpenProfileFromMem(mon.constData(), mon.size()); M3 W, B;
+    if (b && cmsGetColorSpace(b) == cmsSigRgbData && cmsGetPCS(b) == cmsSigXYZData && cmsIsMatrixShaper(b) && !cmsIsTag(b, cmsSigBToA0Tag) && !cmsIsTag(b, cmsSigBToA1Tag) && colorants(a, W) && colorants(b, B)) {
+        auto c = [&](int i, int j, int k, int l) { return B[i] * B[l] - B[j] * B[k]; }; const double det = B[0] * c(4, 5, 7, 8) - B[1] * c(3, 5, 6, 8) + B[2] * c(3, 4, 6, 7);
+        const M3 I{c(4, 5, 7, 8), -c(1, 2, 7, 8), c(1, 2, 4, 5), -c(3, 5, 6, 8), c(0, 2, 6, 8), -c(0, 2, 3, 5), c(3, 4, 6, 7), -c(0, 1, 6, 7), c(0, 1, 3, 4)}; d.matrix = std::abs(det) > 1e-6; d.trc.resize(Display::TRC * 3);
+        for (int i = 0; i < 3 && d.matrix; i++) for (int j = 0; j < 3; j++) d.m[i * 3 + j] = float((I[i * 3] * W[j] + I[i * 3 + 1] * W[3 + j] + I[i * 3 + 2] * W[6 + j]) / det);
+        const cmsTagSignature t[] = {cmsSigRedTRCTag, cmsSigGreenTRCTag, cmsSigBlueTRCTag};
+        for (int i = 0; i < 3 && d.matrix; i++) { auto *k = static_cast<cmsToneCurve *>(cmsReadTag(b, t[i])); cmsToneCurve *r = k ? cmsReverseToneCurve(k) : nullptr; if (!r) { d.matrix = false; break; } for (int n = 0; n < Display::TRC; n++) d.trc[n * 3 + i] = std::clamp(cmsEvalToneCurveFloat(r, std::pow(n / float(Display::TRC - 1), 2.2f)), 0.f, 1.f); cmsFreeToneCurve(r); }
+    }
+    if (a) cmsCloseProfile(a); if (b) cmsCloseProfile(b); if (!d.matrix) d.lut = displayLut(icc); return d;
 }
 QImage render(const RawImage &im, const Edit &e, int maxSide) {
     const int step = maxSide > 0 ? std::max(1, std::max(im.width, im.height) / maxSide) : 1, w = im.width / step, h = im.height / step;

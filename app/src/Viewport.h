@@ -47,6 +47,6 @@ private:
     void layout(); void refreshLut(); double dpr() const;
     friend class ViewRenderer;
     QPointer<Document> m_doc; double m_zoom = 1; bool m_fit = true; QPointF m_pos, m_grab; QSize m_last;
-    QByteArray m_icc; std::vector<uint16_t> m_lut; int m_lutRev = 0; QMetaObject::Connection m_sc;
+    QByteArray m_icc; Output::Display m_disp; int m_lutRev = 0; QMetaObject::Connection m_sc;
     bool m_brush = false, m_hide = false, m_space = false, m_drag = false; double m_size = 400, m_hard = .2, m_op = 1, m_flow = .3; int m_maskView = 0;
 };

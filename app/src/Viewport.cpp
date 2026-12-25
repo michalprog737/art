@@ -4,29 +4,30 @@
 #include <QQuickWindow>
 #include <qfloat16.h>
 #include <rhi/qrhi.h>
-struct Ubo { float ndc[16]; float rect[4]; glsl::DevParams p; float opt[4]; };
-static_assert(sizeof(Ubo) == 192);
+struct Ubo { float ndc[16]; float rect[4]; glsl::DevParams p; float opt[4]; float d[3][4]; };
+static_assert(sizeof(Ubo) == 240);
 struct LayerUbo { float stack[4]; glsl::LayerP l[LayerStack::MAX]; };
+static_assert(Output::Display::TRC == LayerStack::LUT);
 static_assert(sizeof(glsl::LayerP) == 176 && sizeof(LayerUbo) == 16 + 176 * 32);
 class ViewRenderer : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiBuffer> ubo, lbo; std::unique_ptr<QRhiTexture> tex, lut, curves, masks; std::vector<MaskPtr> onGpu; std::vector<std::vector<float>> lutsUp; LayerStack stack; LayerUbo lu{}; int maskShow = 0; QString maskId; std::unique_ptr<QRhiSampler> lin, near_, lutS;
     std::unique_ptr<QRhiShaderResourceBindings> srb; std::unique_ptr<QRhiGraphicsPipeline> pipe; QRhi *cur = nullptr;
-    RawPtr img, up; QImage prev, upPrev; std::vector<uint16_t> lutData; int lutRev = 0, lutUp = 0; Ubo u{}; QRectF rect; bool sharp = false, srbSharp = false;
+    RawPtr img, up; QImage prev, upPrev; Output::Display disp; int lutRev = 0, lutUp = 0; Ubo u{}; QRectF rect; bool sharp = false, srbSharp = false;
     void initialize(QRhiCommandBuffer *) override {
         if (cur != rhi()) { cur = rhi(); pipe.reset(); srb.reset(); tex.reset(); lut.reset(); ubo.reset(); lbo.reset(); curves.reset(); masks.reset(); onGpu.clear(); lutsUp.clear(); up.reset(); upPrev = {}; lutUp = 0;
             ubo.reset(cur->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Ubo))); ubo->create(); lbo.reset(cur->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(LayerUbo))); lbo->create();
-            curves.reset(cur->newTexture(QRhiTexture::RGBA16F, QSize(LayerStack::LUT, LayerStack::MAX))); curves->create();
+            curves.reset(cur->newTexture(QRhiTexture::RGBA16F, QSize(LayerStack::LUT, LayerStack::MAX + 1))); curves->create();
             using S = QRhiSampler; lin.reset(cur->newSampler(S::Linear, S::Linear, S::Linear, S::ClampToEdge, S::ClampToEdge)); lin->create();
             near_.reset(cur->newSampler(S::Nearest, S::Linear, S::Linear, S::ClampToEdge, S::ClampToEdge)); near_->create();
             lutS.reset(cur->newSampler(S::Linear, S::Linear, S::None, S::ClampToEdge, S::ClampToEdge, S::ClampToEdge)); lutS->create();
-            lut.reset(cur->newTexture(QRhiTexture::RGBA16F, 33, 33, 33, 1, QRhiTexture::ThreeDimensional)); lut->create(); }
+            lut.reset(cur->newTexture(QRhiTexture::RGBA16F, Output::LUT3D, Output::LUT3D, Output::LUT3D, 1, QRhiTexture::ThreeDimensional)); lut->create(); }
         if (pipe && pipe->renderPassDescriptor() != renderTarget()->renderPassDescriptor()) pipe.reset();
     }
     void synchronize(QQuickRhiItem *it) override {
         auto *v = static_cast<Viewport *>(it); auto *d = v->m_doc.data(); img = d ? d->image() : nullptr; prev = d && !img ? d->preview() : QImage();
         rect = v->imageRect(); sharp = v->m_zoom >= 2; if (img) { u.p = Color::params(img->color, d->edit().dev); stack = LayerStack::build(d->edit().layers); } else stack = {};
         maskShow = v->m_maskView; maskId = d ? d->activeLayer() : QString(); u.opt[0] = img ? 0 : 1;
-        if (lutRev != v->m_lutRev) { lutData = v->m_lut; lutRev = v->m_lutRev; }
+        if (lutRev != v->m_lutRev) { disp = v->m_disp; lutRev = v->m_lutRev; u.opt[1] = disp.matrix ? 1 : 0; for (int i = 0; i < 9; i++) u.d[i / 3][i % 3] = disp.m[i]; }
     }
     void uploadLayers(QRhiResourceUpdateBatch *b) {
         if (lutsUp != stack.lut) { // krzywe i poziomy
@@ -56,7 +57,9 @@ class ViewRenderer : public QQuickRhiItemRenderer {
                 b->generateMips(tex.get()); }
             up = img; upPrev = prev;
         }
-        if (lutUp != lutRev && !lutData.empty()) { std::vector<QRhiTextureUploadEntry> e; for (int z = 0; z < 33; z++) e.emplace_back(z, 0, QRhiTextureSubresourceUploadDescription(lutData.data() + z * 33 * 33 * 4, 33 * 33 * 8)); QRhiTextureUploadDescription d; d.setEntries(e.begin(), e.end()); b->uploadTexture(lut.get(), d); lutUp = lutRev; }
+        if (lutUp != lutRev && disp.matrix) { std::vector<uint16_t> px(LayerStack::LUT * 4); for (int i = 0; i < LayerStack::LUT; i++) for (int c = 0; c < 4; c++) { qfloat16 h(c < 3 ? disp.trc[i * 3 + c] : 1.f); memcpy(&px[i * 4 + c], &h, 2); }
+            QRhiTextureSubresourceUploadDescription s(px.data(), quint32(px.size() * 2)); s.setSourceSize({LayerStack::LUT, 1}); s.setDestinationTopLeft({0, LayerStack::MAX}); b->uploadTexture(curves.get(), QRhiTextureUploadEntry(0, 0, s)); lutUp = lutRev; }
+        if (lutUp != lutRev && !disp.lut.empty()) { constexpr int N = Output::LUT3D; std::vector<QRhiTextureUploadEntry> e; for (int z = 0; z < N; z++) e.emplace_back(z, 0, QRhiTextureSubresourceUploadDescription(disp.lut.data() + z * N * N * 4, N * N * 8)); QRhiTextureUploadDescription d; d.setEntries(e.begin(), e.end()); b->uploadTexture(lut.get(), d); lutUp = lutRev; }
         if (img && stack.masks.empty() && !masks) { masks.reset(cur->newTextureArray(QRhiTexture::R16, 1, QSize(1, 1))); masks->create(); }
         uploadLayers(b);
         if (tex && masks && (!srb || srbSharp != sharp)) { srb.reset(cur->newShaderResourceBindings()); using B = QRhiShaderResourceBinding; const auto F = B::FragmentStage;
@@ -112,7 +115,7 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent *e) { if (!panning()) { mousePr
 void Viewport::geometryChange(const QRectF &n, const QRectF &o) { QQuickRhiItem::geometryChange(n, o); layout(); }
 void Viewport::refreshLut() {
     const QByteArray icc = window() ? Output::monitorProfile(reinterpret_cast<void *>(window()->winId())) : QByteArray();
-    if (m_lutRev && icc == m_icc) return; m_icc = icc; m_lut = Output::displayLut(icc); ++m_lutRev; update();
+    if (m_lutRev && icc == m_icc) return; m_icc = icc; m_disp = Output::display(icc); ++m_lutRev; update();
 }
 void Viewport::itemChange(ItemChange c, const ItemChangeData &d) {
     QQuickRhiItem::itemChange(c, d);
