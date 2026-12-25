@@ -7,12 +7,25 @@ layout(std140, binding = 0) uniform U { mat4 ndc; vec4 rect; vec4 m0, m1, m2, wb
 layout(binding = 1) uniform sampler2D img;
 layout(binding = 2) uniform sampler3D lut; // przestrzeń robocza -> profil monitora
 #include "develop_math.glsl"
+#include "layers_math.glsl"
+layout(std140, binding = 3) uniform B { vec4 stack; LayerP layers[32]; }; // stack: liczba warstw, maska do pokazania + 1, sposób (1 nakładka, 2 sama maska)
+layout(binding = 4) uniform sampler2D curves;      // wiersz = warstwa
+layout(binding = 5) uniform sampler2DArray masks;
+float curveAt(float x, int row, int c) { return textureLod(curves, vec2((clamp(x, 0.0, 1.0) * 1023.0 + 0.5) / 1024.0, (float(row) + 0.5) / 32.0), 0.0)[c]; }
 void main() {
     vec4 t = texture(img, uv);
     if (opt.x > 0.5) { frag = vec4(t.rgb, 1.0); return; } // osadzony podgląd JPEG
     DevParams p; p.m0 = m0; p.m1 = m1; p.m2 = m2; p.wb = wb; p.tone = tone; p.col = col;
     vec3 v = developPixel(t.rgb, p);
+    int n = int(stack.x + 0.5);
+    for (int i = 0; i < n; i++) {
+        LayerP L = layers[i];
+        float m = L.h.w > 0.5 ? textureLod(masks, vec3(uv, L.h.w - 1.0), 0.0).r : 1.0;
+        vec3 c = L.h.x < 1.5 ? vec3(curveAt(v.r, i, 0), curveAt(v.g, i, 1), curveAt(v.b, i, 2)) : v;
+        v = layerPixel(v, L, c, m);
+    }
     vec3 o = texture(lut, v * (32.0 / 33.0) + 0.5 / 33.0).rgb;
-    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5; // dithering
-    frag = vec4(o + n / 255.0, 1.0);
+    if (stack.y > 0.5) { float m = textureLod(masks, vec3(uv, stack.y - 1.0), 0.0).r; o = stack.z > 1.5 ? vec3(m) : mix(o, vec3(0.95, 0.12, 0.1), m * 0.55); }
+    float d = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5; // dithering
+    frag = vec4(o + d / 255.0, 1.0);
 }

@@ -1,0 +1,33 @@
+import QtQuick
+import QtQuick.Controls.Basic
+Item { // narzędzia maski, pod zdjęciem; w wąskim oknie dwa rzędy
+    id: b
+    required property Viewport view
+    property bool painting: false
+    height: r.height
+    readonly property real wanted: { let w = -r.spacing; for (const c of r.children) if (c.visible) w += c.width + r.spacing; return w }
+    component Val: Row {
+        id: v
+        property string label
+        property string prop
+        property real from: 0; property real to: 1; property bool percent: true; property bool curveScale: false
+        spacing: 6; visible: b.painting
+        Text { height: 46; verticalAlignment: Text.AlignVCenter; text: v.label; color: Theme.dim; font.pixelSize: 13 }
+        Slider { id: s; anchors.verticalCenter: parent.verticalCenter; width: 74; height: 24; padding: 0; focusPolicy: Qt.NoFocus; Accessible.name: v.label
+            from: v.curveScale ? Math.log(v.from) : v.from; to: v.curveScale ? Math.log(v.to) : v.to; value: v.curveScale ? Math.log(b.view[v.prop]) : b.view[v.prop]
+            onMoved: { b.view[v.prop] = v.curveScale ? Math.exp(value) : value; value = Qt.binding(() => v.curveScale ? Math.log(b.view[v.prop]) : b.view[v.prop]) }
+            background: Rectangle { y: 11; width: s.width; height: 3; radius: 1.5; color: Theme.line } handle: Rectangle { x: s.visualPosition * (s.width - 12); y: 6; width: 13; height: 13; radius: 7; color: "#f4f4f4" } }
+        Text { width: 38; height: 46; verticalAlignment: Text.AlignVCenter; text: v.percent ? Math.round(b.view[v.prop] * 100) + "%" : Math.round(b.view[v.prop]); color: Theme.ink; font.pixelSize: 13 }
+    }
+    component Cell: Item { default property alias inner: h.data; width: childrenRect.width; height: 46; Item { id: h; y: 7; width: childrenRect.width; height: 32 } }
+    Flow {
+        id: r
+        width: Math.min(b.width, b.wanted + 1); anchors.horizontalCenter: parent.horizontalCenter; spacing: 12
+        Cell { Seg { width: 160; prefix: "tool"; model: ["Przesuwaj", "Pędzel"]; current: b.painting ? 1 : 0; onPicked: i => b.painting = i === 1 } }
+        Cell { visible: b.painting; Seg { width: 150; prefix: "paint"; model: ["Odsłaniaj", "Zasłaniaj"]; current: b.view.brushHide ? 1 : 0; onPicked: i => b.view.brushHide = i === 1 } }
+        Val { label: "Rozmiar"; prop: "brushSize"; from: 5; to: 3000; percent: false; curveScale: true }
+        Val { label: "Twardość"; prop: "brushHardness" }
+        Val { label: "Krycie"; prop: "brushOpacity"; from: 0.01 }
+        Val { label: "Przepływ"; prop: "brushFlow"; from: 0.01 }
+    }
+}

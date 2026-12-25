@@ -30,6 +30,40 @@ private slots:
     }
     void sidecar() { QTemporaryDir t; const QString p = t.filePath("ą.ARW"); Sidecar s; s.root["przyszłe"] = QJsonArray{1, 2}; s.setRating(4); QVERIFY(s.save(p)); s = Sidecar::load(p); QCOMPARE(s.rating(), 4); QCOMPARE(s.root["przyszłe"].toArray().size(), 2); QCOMPARE(s.developKey(), QStringLiteral("0"));
         Develop d; d.exposure = 99; s.setDevelop(toJson(d)); QVERIFY(s.save(p)); s = Sidecar::load(p); QCOMPARE(s.rating(), 4); Develop e; applyJson(e, s.develop()); QCOMPARE(e.exposure, 5.0); QVERIFY(s.developKey() != u"0"); s.root = {}; QVERIFY(s.save(p)); QVERIFY(!QFile::exists(Sidecar::pathFor(p))); }
+    // ——— warstwy ———
+    static glsl::vec3 run(const Layer &l, glsl::vec3 c) { std::vector<float> t; LayerStack::build({l}).apply(0, 1, 1, &c, t); return c; }
+    static bool near(glsl::vec3 a, glsl::vec3 b, float e = .002f) { return std::abs(a.x - b.x) < e && std::abs(a.y - b.y) < e && std::abs(a.z - b.z) < e; }
+    void neutralLayersChangeNothing() { for (auto t : {Layer::Curves, Layer::Levels, Layer::Selective}) for (glsl::vec3 c : {glsl::vec3{.1f, .5f, .9f}, {0, 0, 0}, {1, 1, 1}, {.7f, .55f, .45f}}) QVERIFY2(near(run(Layer::make(t), c), c), qPrintable(Layer::typeNames()[t])); }
+    void blendModes() { // wartości z definicji trybów dla b = 0,4 i s = 0,7
+        const float want[] = {.7f, .4f, .28f, 1 - .6f / .7f, .1f, .7f, .82f, 1, 1, .56f, 0, .64f, .8f, .3f}; const float b = .4f, s = .7f; QCOMPARE(Layer::modeNames().size(), 18);
+        for (int m = 0; m < 14; m++) { const float w = m == 10 ? b + (2 * s - 1) * (std::sqrt(b) - b) : want[m], g = std::clamp(glsl::blend1(m, b, s), 0.f, 1.f); QVERIFY2(std::abs(g - w) < 1e-4, qPrintable(QStringLiteral("%1: %2, oczekiwano %3").arg(Layer::modeNames()[m]).arg(g).arg(w))); }
+        const glsl::vec3 B{.6f, .4f, .3f}, S{.2f, .3f, .7f}; for (int m : {14, 15, 16}) QVERIFY(std::abs(glsl::lum(glsl::blendPixel(m, B, S)) - glsl::lum(B)) < .002); QVERIFY(std::abs(glsl::lum(glsl::blendPixel(17, B, S)) - glsl::lum(S)) < .002);
+        for (int m = 0; m < 18; m++) for (float x : {0.f, 1.f}) for (float y : {0.f, 1.f}) { auto v = glsl::blendPixel(m, {x, y, x}, {y, x, x}); QVERIFY(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)); }
+    }
+    void curvesAndLevels() {
+        Layer l = Layer::make(Layer::Curves); l.curve[0] = {{0, 0}, {.5, .7}, {1, 1}}; QVERIFY(near(run(l, {.5f, .5f, .5f}), {.7f, .7f, .7f})); l.op = 50; QVERIFY(near(run(l, {.5f, .5f, .5f}), {.6f, .6f, .6f})); l.op = 100; l.curve[0] = {{0, 0}, {1, 1}}; l.curve[1] = {{0, .2}, {1, 1}}; auto v = run(l, {0, 0, 0}); QVERIFY(near(v, {.2f, 0, 0}));
+        const Layer::Curve steep{{0, 0}, {.3, .02}, {.35, .95}, {1, 1}}; float last = 0; for (int i = 0; i <= 500; i++) { const float y = curveAt(steep, i / 500.f); QVERIFY(y >= last - 1e-5 && y <= 1); last = y; }
+        l = Layer::make(Layer::Levels); l.v[0] = 51; l.v[2] = 204; QVERIFY(near(run(l, {.2f, .5f, .8f}), {0, .5f, 1})); l.v[1] = 2; QVERIFY(near(run(l, {.5f, .5f, .5f}), {.7071f, .7071f, .7071f}));
+    }
+    void blackWhiteAndSelective() {
+        Layer l = Layer::make(Layer::BlackWhite); auto v = run(l, {.8f, .2f, .2f}); QVERIFY(near(v, {.44f, .44f, .44f})); l.v[0] = 100; v = run(l, {.8f, .2f, .2f}); QVERIFY(near(v, {.8f, .8f, .8f})); QVERIFY(near(run(l, {.5f, .5f, .5f}), {.5f, .5f, .5f})); l.v[7] = 100; l.v[6] = 30; v = run(l, {.5f, .5f, .5f}); QVERIFY(v.x > v.y && v.y > v.z);
+        l = Layer::make(Layer::Selective); l.v[0] = 50; const glsl::vec3 red{.8f, .3f, .3f}, blue{.3f, .3f, .8f}; v = run(l, red); QVERIFY(v.x < .8f - .02f && std::abs(v.y - .3f) < 1e-3); QVERIFY(near(run(l, blue), blue)); const float rel = v.x; l.v[36] = 1; QVERIFY(run(l, red).x < rel);
+    }
+    void fillKeepsColor() { Layer l = Layer::make(Layer::Fill); l.mode = 0; l.v[0] = 1; l.v[1] = 1; l.v[2] = 1; QVERIFY(near(run(l, {.2f, .2f, .2f}), {1, 1, 1})); l.v[0] = 200 / 255.; l.v[1] = 80 / 255.; l.v[2] = 40 / 255.; Edit e(Develop::defaults(im->color)); e.layers = {l}; const QImage q = Output::toSrgb(Output::render(*im, e, 300)); const QColor c = q.pixelColor(20, 20); QVERIFY2(std::abs(c.red() - 200) < 3 && std::abs(c.green() - 80) < 3 && std::abs(c.blue() - 40) < 3, qPrintable(c.name())); }
+    void maskLimitsLayer() { Layer l = Layer::make(Layer::Fill); l.mode = 0; for (int i = 0; i < 3; i++) l.v[i] = 1; const QSize s = Mask::sizeFor(im->full); Stroke k(std::make_shared<Mask>(s, 0), {60, 1, 1, 1, false}); k.to(QPointF(s.width() / 2., s.height() / 2.)); l.mask = k.mask(); Edit e(Develop::defaults(im->color)); const QImage a = Output::render(*im, e); e.layers = {l}; const QImage b = Output::render(*im, e); QCOMPARE(b.pixelColor(b.width() / 2, b.height() / 2), QColor(Qt::white)); QCOMPARE(b.pixel(5, 5), a.pixel(5, 5)); QCOMPARE(b.pixel(b.width() / 2 + 64, b.height() / 2), a.pixel(b.width() / 2 + 64, b.height() / 2)); }
+    void brushBuildsUpToOpacity() {
+        const auto m0 = std::make_shared<Mask>(QSize(600, 500), 0); Stroke k(m0, {40, .2, .5, .3, false}); for (int i = 0; i < 40; i++) k.to(QPointF(100 + (i % 2) * 300, 250)); std::vector<float> r(600); k.mask()->row(250, 600, 500, r.data()); QVERIFY2(std::abs(r[250] - .5) < .01, qPrintable(QString::number(r[250]))); QVERIFY(r[20] == 0 && r[560] == 0); QVERIFY(!m0->t[0]); // stara maska nietknięta
+        Stroke one(m0, {40, 0, 1, .1, false}); one.to({250, 250}); one.mask()->row(250, 600, 500, r.data()); QVERIFY(std::abs(r[250] - .1) < .01); QVERIFY(r[230] < r[250] && r[215] < r[230]);
+        Stroke hide(k.mask(), {40, 1, 1, 1, true}); hide.to({250, 250}); hide.mask()->row(250, 600, 500, r.data()); QVERIFY(r[250] == 0); QVERIFY(std::abs(r[330] - .5) < .01);
+        k.mask()->inverted()->row(250, 600, 500, r.data()); QVERIFY(std::abs(r[250] - .5) < .01 && r[20] == 1);
+    }
+    void layersRoundTrip() {
+        QTemporaryDir t; const QString p = t.filePath("ą.ARW"); Edit e; e.dev.exposure = 1; for (int i = 0; i < 5; i++) e.layers.push_back(Layer::make(Layer::Type(i))); e.layers[0].curve[2] = {{0, .1}, {.4, .6}, {1, .9}}; e.layers[1].v[1] = 1.5; e.layers[2].op = 37; e.layers[3].v[35] = -20; e.layers[4].name = QStringLiteral("Róż \"policzki\"");
+        Stroke k(std::make_shared<Mask>(QSize(1000, 700), 0), {90, .3, 1, .4, false}); k.to({100, 100}); k.to({800, 600}); e.layers[4].mask = k.mask(); QVERIFY(Mask::save(p, {k.mask()})); bool ok; Sidecar::update(p, [&](Sidecar &s) { s.setRating(3); s.setEdit(e, Develop()); }, &ok); QVERIFY(ok);
+        const Sidecar s = Sidecar::load(p); QCOMPARE(s.rating(), 3); Edit g = s.edit(p, Develop()); QVERIFY(g.layers[4].mask); std::vector<float> a(1000), b(1000); for (int y : {100, 350, 600}) { k.mask()->row(y, 1000, 700, a.data()); g.layers[4].mask->row(y, 1000, 700, b.data()); QVERIFY(a == b); } g.layers[4].mask = e.layers[4].mask; QVERIFY(g == e);
+        { QFile f(Mask::pathFor(p)); QVERIFY(f.open(QIODevice::ReadWrite)); f.resize(f.size() / 2); } g = s.edit(p, Develop()); QCOMPARE(g.layers.size(), size_t(5)); QVERIFY(!g.layers[4].mask); // uszkodzony plik masek nie psuje reszty
+        const auto big = k.mask()->resized({500, 350}); big->row(50, 500, 350, a.data()); QVERIFY(a[50] > .3); QVERIFY(Mask::save(p, {})); QVERIFY(!QFile::exists(Mask::pathFor(p)));
+    }
     void badFile() { QTemporaryFile f; QVERIFY(f.open()); f.write("nie raw"); f.flush(); QString e; QVERIFY(!RawLoader::load(f.fileName(), false, &e)); QVERIFY(!e.isEmpty()); QVERIFY(!RawLoader::load(QStringLiteral("/brak/pliku.arw"), true, &e)); }
 };
 QTEST_MAIN(T)

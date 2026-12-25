@@ -71,7 +71,7 @@ void PhotoModel::click(int row, int mod) {
 }
 void PhotoModel::selectAll() { if (!rowsShown()) return; for (int i : m_view) m_all[i].sel = true; emit dataChanged(index(0), index(rowsShown() - 1), {Selected}); emit selectionChanged(); }
 int PhotoModel::step(int d, bool extend) { if (!rowsShown()) return -1; const int c = currentRow(), r = c < 0 ? 0 : std::clamp(c + d, 0, rowsShown() - 1); click(r, extend ? Qt::ShiftModifier : 0); return r; }
-void PhotoModel::setRating(int a, int n) { Item &t = m_all[a]; auto s = Sidecar::load(t.path); s.setRating(n); if (!s.save(t.path)) { emit message(QStringLiteral("Nie można zapisać oceny obok zdjęcia")); return; } t.rating = n; touch(a, {Rating}); }
+void PhotoModel::setRating(int a, int n) { Item &t = m_all[a]; bool ok; Sidecar::update(t.path, [n](Sidecar &s) { s.setRating(n); }, &ok); if (!ok) { emit message(QStringLiteral("Nie można zapisać oceny obok zdjęcia")); return; } t.rating = n; touch(a, {Rating}); }
 void PhotoModel::rate(int n) { for (int i = 0; i < total(); i++) if (m_all[i].sel) setRating(i, n); }
 void PhotoModel::rateRow(int r, int n) { if (r >= 0 && r < rowsShown()) setRating(m_view[r], m_all[m_view[r]].rating == n ? 0 : n); }
 void PhotoModel::refresh(const QString &p) { for (int i = 0; i < total(); i++) if (m_all[i].path == p) { m_all[i].key = Sidecar::load(p).developKey(); touch(i, {Edited, Thumb}); return; } }

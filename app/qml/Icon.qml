@@ -1,0 +1,12 @@
+import QtQuick
+Canvas { // ikony kreskowe 24×24 ze ścieżek SVG, bez dodatkowych bibliotek
+    id: c
+    property string name
+    property color color: Theme.dim
+    readonly property var paths: ({
+        eye: "M2 12c4-7 16-7 20 0c-4 7-16 7-20 0M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5", no: "M3 11c4 6 14 6 18 0", plus: "M12 5v14M5 12h14",
+        del: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", dup: "M8 8h12v12H8zM16 8V4H4v12h4", up: "M6 14l6-6l6 6", down: "M6 10l6 6l6-6",
+        t0: "M4 20C12 20 12 4 20 4M4 4v16h16", t1: "M4 20h16M6 16l3-6l3 3l3-8l3 11", t2: "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16", t3: "M9 5a5 5 0 1 0 0 10a5 5 0 0 0 0-10M15 9a5 5 0 1 0 0 10a5 5 0 0 0 0-10", t4: "M5 5h14v14H5z" })
+    width: 20; height: 20; onColorChanged: requestPaint(); onNameChanged: requestPaint()
+    onPaint: { const x = getContext("2d"); x.reset(); x.scale(width / 24, height / 24); x.strokeStyle = color; x.lineWidth = 1.6; x.lineCap = "round"; x.lineJoin = "round"; x.path = paths[name] || ""; x.stroke() }
+}

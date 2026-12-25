@@ -22,6 +22,7 @@ inline float smoothstep(float a, float b, float x) { float t = clamp((x - a) / (
 using std::abs; using std::exp; using std::pow;
 #define FN inline
 #include "../shaders/develop_math.glsl"
+#include "../shaders/layers_math.glsl"
 #undef FN
 }
 // ——— ustawienia użytkownika ———

@@ -8,15 +8,16 @@ ApplicationWindow {
     title: (developing && doc.name ? doc.name + " – " : "") + "Lico"
     property string mode: "browse"
     property bool clean: false
-    readonly property bool developing: mode === "develop"
+    readonly property bool developing: mode === "develop" || mode === "edit" // zdjęcie na ekranie
     // obliczenia zawsze biegną: retusz, dodge & burn, wywołanie, edycja (warstwy)
     readonly property var tabs: [["browse", "Przeglądaj", true], ["develop", "Wywołaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", false], ["edit", "Edycja", true]]
     function go(m) {
-        if (m === "develop" && lib.currentRow >= 0) load(lib.currentRow)
+        if (m !== "browse" && lib.currentRow >= 0) load(lib.currentRow)
         mode = m; if (m === "browse") { browser.focusGrid(); Qt.callLater(browser.showCurrent) } else { view.forceActiveFocus(); Qt.callLater(strip.showCurrent) }
     }
-    function load(row) { const u = lib.urlAt(row); if (u.toString()) doc.open(u) }
+    function load(row) { const u = lib.urlAt(row); if (u.toString() && !((doc.ready || doc.busy) && lib.pathAt(row) === doc.path)) doc.open(u) }
     function openRow(row) { lib.click(row, 0); go("develop") }
+    function brushSize(k) { view.brushSize = Math.max(5, Math.min(3000, view.brushSize * k)) }
     function step(d) { lib.step(d); if (developing) { load(lib.currentRow); strip.showCurrent() } else browser.showCurrent() }
     function openAny(url) { lib.openUrl(url); if (lib.currentRow >= 0) go("develop"); else go("browse") }
     Document { id: doc; onMessage: t => toast.show(t); onSaved: p => lib.refresh(p) }
@@ -35,7 +36,19 @@ ApplicationWindow {
     Shortcut { sequence: "PgUp"; onActivated: win.step(-1) }
     Shortcut { sequence: "F11"; onActivated: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.developing; onActivated: win.clean = !win.clean }
-    Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); onActivated: lib.rate(index) } }
+    Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); enabled: win.mode !== "edit"; onActivated: lib.rate(index) } }
+    // karta Edycja: skróty jak w Photoshopie
+    Instantiator { model: 10; delegate: Shortcut { required property int index; sequence: String(index); enabled: win.mode === "edit"; onActivated: view.brushOpacity = index ? index / 10 : 1 } }
+    component EditKey: Shortcut { enabled: win.mode === "edit" }
+    EditKey { sequence: "B"; onActivated: tools.painting = true }
+    EditKey { sequence: "H"; onActivated: tools.painting = false }
+    EditKey { sequence: "X"; onActivated: view.brushHide = !view.brushHide }
+    EditKey { sequence: "["; onActivated: win.brushSize(1 / 1.15) }
+    EditKey { sequence: "]"; onActivated: win.brushSize(1.15) }
+    EditKey { sequence: "\\"; onActivated: view.maskView = view.maskView ? 0 : 1 }
+    EditKey { sequence: "Ctrl+J"; onActivated: doc.duplicateLayer() }
+    EditKey { sequence: "Ctrl+I"; onActivated: doc.invertMask() }
+    EditKey { sequence: "Delete"; onActivated: doc.removeLayer() }
 
     RowLayout {
         id: head
@@ -55,7 +68,7 @@ ApplicationWindow {
                 id: tab
                 required property var modelData
                 readonly property bool on: win.mode === modelData[0]
-                objectName: "tab_" + modelData[0]; text: modelData[1]; width: tl.width + 36; height: 52; focusPolicy: Qt.TabFocus
+                objectName: "tab_" + modelData[0]; text: modelData[1]; width: tl.width + (win.width < 1200 ? 22 : 36); height: 52; focusPolicy: Qt.TabFocus
                 onClicked: modelData[2] ? win.go(modelData[0]) : toast.show(modelData[1] + ": w kolejnym etapie")
                 contentItem: Item { Text { id: tl; anchors.centerIn: parent; text: tab.text; font.pixelSize: 15; color: tab.on ? Theme.ink : !tab.modelData[2] ? "#666666" : tab.hovered ? Theme.ink : Theme.dim } }
                 Rectangle { visible: tab.on || tab.visualFocus; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } width: tl.width; height: 2; color: Theme.accent }
@@ -65,7 +78,13 @@ ApplicationWindow {
     Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
         visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
-        Viewport { id: view; objectName: "view"; anchors.fill: parent; document: doc }
+        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.mode === "edit" && tools.painting; HoverHandler { id: vh } }
+        Rectangle { // obrys pędzla
+            readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
+            visible: view.brush && !view.panning && vh.hovered && doc.ready; parent: view; x: vh.point.position.x - d / 2; y: vh.point.position.y - d / 2; width: d; height: d; radius: d / 2; color: "transparent"; border.color: "#d0ffffff"
+            Rectangle { anchors { fill: parent; margins: 1 } radius: width / 2; color: "transparent"; border.color: "#80000000" }
+        }
+        BrushBar { id: tools; objectName: "tools"; view: view; visible: win.mode === "edit" && doc.ready && !win.clean; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
         Text { x: 14; y: 12; width: parent.width - 220; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 13; style: Text.Outline; styleColor: "#80000000" }
         Row {
             visible: doc.ready; anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 4 }
@@ -98,7 +117,9 @@ ApplicationWindow {
             MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; onClicked: { lib.click(sd.index, 0); win.load(sd.index) } }
         }
     }
-    DevelopPanel { id: side; visible: win.developing && !win.clean; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right } document: doc }
+    Item { id: side; visible: win.developing && !win.clean; width: 328; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right }
+        DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc }
+        EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } } }
     DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }
     FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }
     ExportPopup { id: exportPop; document: doc }

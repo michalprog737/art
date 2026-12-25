@@ -5,13 +5,7 @@ Rectangle {
     id: panel
     required property Document document
     width: 328; color: Theme.panel
-    Canvas {
-        id: hist
-        x: 16; y: 14; width: 296; height: 72
-        Connections { target: panel.document; function onHistogramChanged() { hist.requestPaint() } }
-        onPaint: { const c = getContext("2d"), h = panel.document.histogram; c.globalCompositeOperation = "source-over"; c.clearRect(0, 0, width, height); if (!h.length) return; c.globalCompositeOperation = "lighter"
-            const col = ["#b0483f", "#4d9458", "#4a72b8"]; for (let k = 0; k < 3; k++) { c.fillStyle = col[k]; c.beginPath(); c.moveTo(0, height); for (let i = 0; i < 64; i++) c.lineTo(i / 63 * width, height - h[k][i] * height); c.lineTo(width, height); c.fill() } }
-    }
+    Histogram { x: 16; y: 14; doc: panel.document }
     Flickable {
         anchors { fill: parent; topMargin: 96 } contentHeight: col.height + 20; clip: true; boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }

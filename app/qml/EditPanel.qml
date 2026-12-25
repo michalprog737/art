@@ -1,0 +1,140 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Dialogs
+import QtQuick.Layouts
+Rectangle {
+    id: panel
+    required property Document document
+    required property Viewport view
+    property int channel: 0
+    property int group: 0
+    readonly property var groups: ["Czerwienie", "Żółcie", "Zielenie", "Cyjany", "Niebieskie", "Magenty", "Biele", "Neutralne", "Czernie"]
+    readonly property var groupColors: ["#c9453e", "#c9ab3a", "#4c9a50", "#3f9da6", "#4366b8", "#a94c95", "#e8e8e8", "#8a8a8a", "#111111"]
+    signal layerAdded(int type)
+    width: 328; color: Theme.panel
+    component Head: Text { color: Theme.dim; font.pixelSize: 14; font.weight: Font.Medium; topPadding: 12; bottomPadding: 6 }
+    component P: Param { width: 296; doc: panel.document }
+    Histogram { x: 16; y: 14; doc: panel.document }
+    Flickable {
+        id: props
+        objectName: "props"
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: stack.top; topMargin: 96 } contentHeight: col.height + 16; clip: true; boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        Column {
+            id: col
+            x: 16; width: 296; visible: panel.document.layerType >= 0
+            Row { height: 34; spacing: 0
+                Text { width: 206; height: 34; text: panel.document.layerName; elide: Text.ElideRight; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; verticalAlignment: Text.AlignVCenter }
+                IconBtn { objectName: "dupLayer"; glyph: "dup"; hint: "Powiel warstwę (Ctrl+J)"; onClicked: panel.document.duplicateLayer() }
+                Item { width: 30; height: 30 }
+                IconBtn { objectName: "delLayer"; glyph: "del"; hint: "Usuń warstwę (Delete)"; onClicked: panel.document.removeLayer() } }
+            Item { width: 1; height: 6 }
+            Pick { id: mode; objectName: "mode"; width: 296; model: panel.document.modeNames; currentIndex: panel.document.layerMode; onActivated: i => { panel.document.setLayerMode(i); currentIndex = Qt.binding(() => panel.document.layerMode); panel.view.forceActiveFocus() } }
+            Item { width: 1; height: 6 }
+            P { key: "L.op"; label: "Krycie"; from: 0 ; to: 100 }
+            Loader { width: 296; sourceComponent: panel.document.layerType < 0 ? null : [curves, levels, bw, sel, fill][panel.document.layerType] }
+            Head { text: "Maska" }
+            Row { spacing: 6
+                Btn { objectName: "maskInvert"; text: "Odwróć"; onClicked: panel.document.invertMask() }
+                Btn { objectName: "maskWhite"; text: "Biała"; onClicked: panel.document.fillMask(true) }
+                Btn { objectName: "maskBlack"; text: "Czarna"; onClicked: panel.document.fillMask(false) } }
+            Item { width: 1; height: 6 }
+            Seg { width: 296; prefix: "maskView"; model: ["Ukryta", "Nakładka", "Sama maska"]; current: panel.view.maskView; onPicked: i => panel.view.maskView = i }
+        }
+        Text { x: 16; y: 20; width: 296; visible: panel.document.ready && panel.document.layerType < 0; wrapMode: Text.WordWrap; color: Theme.dim; font.pixelSize: 14; lineHeight: 1.3; text: "Dodaj pierwszą warstwę przyciskiem + na dole panelu." }
+    }
+    Component { id: curves
+        Column { spacing: 8; topPadding: 6
+            Seg { width: 296; prefix: "ch"; model: ["RGB", "R", "G", "B"]; current: panel.channel; onPicked: i => panel.channel = i }
+            CurveEditor { width: 296; doc: panel.document; channel: panel.channel }
+            Text { width: 296; text: "Kliknij, aby dodać punkt. Dwuklik usuwa punkt."; color: Theme.dim; font.pixelSize: 12 } } }
+    Component { id: levels
+        Column { topPadding: 6
+            Seg { width: 296; prefix: "ch"; model: ["RGB", "R", "G", "B"]; current: panel.channel; onPicked: i => panel.channel = i }
+            Head { text: "Wejście" }
+            P { key: "L." + (panel.channel * 5); label: "Czerń"; from: 0; to: 253 }
+            P { key: "L." + (panel.channel * 5 + 1); label: "Gamma"; from: 0.1; to: 4; step: 0.01; decimals: 2 }
+            P { key: "L." + (panel.channel * 5 + 2); label: "Biel"; from: 2; to: 255 }
+            Head { text: "Wyjście" }
+            P { key: "L." + (panel.channel * 5 + 3); label: "Czerń"; from: 0; to: 255 }
+            P { key: "L." + (panel.channel * 5 + 4); label: "Biel"; from: 0; to: 255 } } }
+    Component { id: bw
+        Column {
+            Head { text: "Jasność kolorów" }
+            Repeater { model: panel.groups.slice(0, 6); P { required property int index; required property string modelData; key: "L." + index; label: modelData; from: -200; to: 300 } }
+            Head { text: "Zabarwienie" }
+            P { key: "L.7"; label: "Siła"; from: 0; to: 100 }
+            P { key: "L.6"; label: "Odcień"; from: 0; to: 360 } } }
+    Component { id: sel
+        Column {
+            Row { topPadding: 10; spacing: 5.75
+                Repeater { model: 9
+                    Rectangle { id: sw; required property int index; objectName: "group" + index; width: 27.7; height: 27.7; radius: 7; color: panel.groupColors[index]; border.width: index === panel.group ? 2 : 1; border.color: index === panel.group ? Theme.accent : "#555555"
+                        Accessible.role: Accessible.RadioButton; Accessible.name: panel.groups[index]; TapHandler { onTapped: panel.group = sw.index } HoverHandler { id: sh } ToolTip.visible: sh.hovered; ToolTip.text: panel.groups[index]; ToolTip.delay: 500 } } }
+            Head { text: panel.groups[panel.group] }
+            Repeater { model: ["Cyjan", "Magenta", "Żółty", "Czarny"]; P { required property int index; required property string modelData; key: "L." + (panel.group * 4 + index); label: modelData } }
+            Seg { width: 296; prefix: "rel"; model: ["Względnie", "Bezwzględnie"]; current: panel.document.revision >= 0 ? panel.document.param("L.36") : 0; onPicked: i => { panel.document.setParam("L.36", i); panel.document.commit() } } } }
+    Component { id: fill
+        Column { topPadding: 8; spacing: 10
+            Row { spacing: 10
+                Rectangle { width: 34; height: 34; radius: 8; color: panel.document.revision >= 0 ? panel.document.layerColor() : "black"; border.color: "#666666"; TapHandler { onTapped: { cd.selectedColor = panel.document.layerColor(); cd.open() } } }
+                Btn { text: "Zmień kolor"; onClicked: { cd.selectedColor = panel.document.layerColor(); cd.open() } } }
+            Text { width: 296; wrapMode: Text.WordWrap; text: "Nowa warstwa koloru ma czarną maskę: maluj po zdjęciu pędzlem, aby nałożyć kolor."; color: Theme.dim; font.pixelSize: 12 } } }
+    ColorDialog { id: cd; title: "Kolor warstwy"; onAccepted: panel.document.setLayerColor(selectedColor) }
+    Item {
+        id: stack
+        width: parent.width; height: 50 + Math.max(44, Math.min(list.count, 6) * 44) + 8; anchors.bottom: parent.bottom
+        Rectangle { width: parent.width; height: 1; color: "#333333" }
+        Text { x: 16; height: 50; text: "Warstwy"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; verticalAlignment: Text.AlignVCenter }
+        Btn { objectName: "historyBtn"; anchors { right: add.left; rightMargin: 2 } y: 9; text: "Historia"; enabled: panel.document.ready; onClicked: hist.open() }
+        IconBtn { id: add; objectName: "addLayer"; anchors { right: parent.right; rightMargin: 12 } y: 10; glyph: "plus"; hint: "Dodaj warstwę"; enabled: panel.document.ready; onClicked: menu.open() }
+        Popup { id: menu; x: parent.width - width - 12; y: -height + 4; width: 210; padding: 5; background: Rectangle { color: "#3a3a3a"; radius: 10 }
+            contentItem: Column { Repeater { model: panel.document.typeNames
+                ItemDelegate { id: mi; required property int index; required property string modelData; objectName: "add" + index; width: 200; height: 36
+                    onClicked: { menu.close(); panel.document.addLayer(index); panel.layerAdded(index); panel.view.forceActiveFocus() }
+                    contentItem: Row { spacing: 10; Icon { name: "t" + mi.index; color: "#cccccc"; anchors.verticalCenter: parent.verticalCenter } Text { text: mi.modelData; color: Theme.ink; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter } }
+                    background: Rectangle { color: mi.hovered || mi.visualFocus ? "#505050" : "transparent"; radius: 7 } } } } }
+        Popup { id: hist; objectName: "historyPopup"; x: parent.width - width - 12; y: -height + 4; width: 260; padding: 5; background: Rectangle { color: "#3a3a3a"; radius: 10 }
+            onOpened: hl.positionViewAtIndex(panel.document.historyPos, ListView.Contain)
+            contentItem: ListView { id: hl; implicitHeight: Math.min(contentHeight, 360); clip: true; model: panel.document.history; boundsBehavior: Flickable.StopAtBounds; ScrollBar.vertical: ScrollBar { }
+                delegate: ItemDelegate { id: hd; required property int index; required property string modelData; objectName: "step" + index; width: 250; height: 32; onClicked: panel.document.jump(index)
+                    contentItem: Text { text: hd.modelData; elide: Text.ElideRight; color: hd.index > panel.document.historyPos ? "#8a8a8a" : Theme.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter }
+                    background: Rectangle { color: hd.index === panel.document.historyPos ? "#565656" : hd.hovered ? "#474747" : "transparent"; radius: 6 } } } }
+        ListView {
+            id: list
+            objectName: "layerList"
+            anchors { fill: parent; topMargin: 50; bottomMargin: 8; leftMargin: 8; rightMargin: 8 } clip: true; model: panel.document.layers; interactive: false; boundsBehavior: Flickable.StopAtBounds
+            WheelHandler { onWheel: e => list.contentY = Math.max(0, Math.min(Math.max(0, list.contentHeight - list.height), list.contentY - e.angleDelta.y / 2)) }
+            moveDisplaced: Transition { NumberAnimation { properties: "y"; duration: 120 } }
+            delegate: Rectangle {
+                id: row
+                required property int index
+                required property string layerId
+                required property string name
+                required property int type
+                required property bool on
+                required property double op
+                required property string maskThumb
+                property bool renaming: false
+                objectName: "layer" + index
+                width: list.width; height: 44; radius: 8; color: layerId === panel.document.activeLayer ? "#3d3d3d" : rh.hovered ? Theme.raised : "transparent"
+                Accessible.role: Accessible.ListItem; Accessible.name: name
+                HoverHandler { id: rh }
+                MouseArea { // wybór i przeciąganie w pionie
+                    anchors.fill: parent; preventStealing: true; property real y0; property bool moved
+                    onPressed: m => { panel.document.activeLayer = row.layerId; y0 = m.y; moved = false; panel.view.forceActiveFocus() }
+                    onPositionChanged: m => { if (!moved && Math.abs(m.y - y0) < 10) return; moved = true; const t = Math.max(0, Math.min(list.count - 1, Math.floor(mapToItem(list.contentItem, 0, m.y).y / 44))); if (t !== row.index) panel.document.moveLayer(row.index, t) }
+                    onReleased: if (moved) panel.document.commit()
+                    onDoubleClicked: { row.renaming = true; ti.forceActiveFocus(); ti.selectAll() }
+                }
+                IconBtn { id: eye; objectName: "eye" + row.index; x: 6; anchors.verticalCenter: parent.verticalCenter; glyph: row.on ? "eye" : "no"; hint: row.on ? "Ukryj warstwę" : "Pokaż warstwę"; onClicked: panel.document.toggleLayer(row.index) }
+                Icon { id: ic; x: 42; anchors.verticalCenter: parent.verticalCenter; name: "t" + row.type; opacity: row.on ? 1 : 0.4 }
+                TextInput { id: ti; anchors { left: ic.right; leftMargin: 10; right: opt.left; rightMargin: 6; verticalCenter: parent.verticalCenter } clip: true; readOnly: !row.renaming; enabled: row.renaming; text: row.name; color: row.on ? Theme.ink : "#777777"; font.pixelSize: 14; selectByMouse: true; selectionColor: Theme.accent; selectedTextColor: "#111111"
+                    onEditingFinished: { if (!row.renaming) return; row.renaming = false; panel.document.renameLayer(row.index, text); text = Qt.binding(() => row.name); panel.view.forceActiveFocus() } }
+                Text { id: opt; anchors { right: th.left; rightMargin: 8; verticalCenter: parent.verticalCenter } text: row.op < 100 ? Math.round(row.op) + "%" : ""; color: Theme.dim; font.pixelSize: 13 }
+                Rectangle { id: th; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } width: row.maskThumb ? mt.paintedWidth + 2 : 0; height: 30; visible: row.maskThumb; color: "transparent"; border.color: "#777777"
+                    Image { id: mt; anchors.centerIn: parent; height: 28; width: 42; fillMode: Image.PreserveAspectFit; source: row.maskThumb; retainWhileLoading: true } }
+            }
+        }
+    }
+}

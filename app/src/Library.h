@@ -52,6 +52,7 @@ public:
     Q_INVOKABLE void rate(int stars);                    // całe zaznaczenie
     Q_INVOKABLE void rateRow(int row, int stars);
     Q_INVOKABLE QUrl urlAt(int row) const { return row >= 0 && row < rowsShown() ? QUrl::fromLocalFile(m_all[m_view[row]].path) : QUrl(); }
+    Q_INVOKABLE QString pathAt(int row) const { return urlAt(row).toLocalFile(); }
     Q_INVOKABLE void refresh(const QString &path);       // po zmianie ustawień zdjęcia
     int rowOf(const QString &path) const;
 signals:

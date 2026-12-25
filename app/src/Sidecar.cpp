@@ -1,8 +1,8 @@
 #include "Sidecar.h"
-#include "Develop.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QSaveFile>
 static const char *FIELDS[] = {"temp", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "vibrance", "saturation"};
 double limitedParam(const QString &n, double v) {
@@ -21,4 +21,7 @@ bool Sidecar::save(const QString &p) const {
     r["version"] = 1; const QByteArray b = QJsonDocument(r).toJson(); QSaveFile f(pathFor(p));
     return f.open(QIODevice::WriteOnly) && f.write(b) == b.size() && f.commit();
 }
-QString Sidecar::developKey() const { const auto d = develop(); return d.isEmpty() ? QStringLiteral("0") : QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(d).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex().left(12)); }
+Sidecar Sidecar::update(const QString &p, const std::function<void(Sidecar &)> &fn, bool *ok) { static QMutex m; QMutexLocker l(&m); Sidecar s = load(p); fn(s); const bool r = s.save(p); if (ok) *ok = r; return s; }
+void Sidecar::setEdit(const Edit &e, const Develop &def) { setDevelop(e.dev == def ? QJsonObject() : toJson(e.dev)); QJsonArray a; for (auto &l : e.layers) a << l.json(); if (a.isEmpty()) root.remove("layers"); else root["layers"] = a; }
+Edit Sidecar::edit(const QString &p, const Develop &def) const { Edit e(def); applyJson(e.dev, develop()); const auto a = root["layers"].toArray(); if (!a.isEmpty()) { const auto m = Mask::load(p); for (const auto &l : a) if (int(e.layers.size()) < LayerStack::MAX) e.layers.push_back(Layer::fromJson(l.toObject(), m)); } return e; }
+QString Sidecar::developKey() const { QJsonObject d; for (auto *k : {"develop", "layers"}) if (root.contains(k)) d[k] = root[k]; return d.isEmpty() ? QStringLiteral("0") : QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(d).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex().left(12)); }
