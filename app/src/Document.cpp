@@ -209,9 +209,9 @@ void Document::updateHistogram() {
     emit histogramChanged();
 }
 QUrl Document::exportName(const QString &ext) const { QFileInfo f(m_path); return QUrl::fromLocalFile(f.path() + u'/' + f.completeBaseName() + u'.' + ext); }
-void Document::exportTo(const QUrl &url, int side, int space, int q) {
+void Document::exportTo(const QUrl &url, int side, int space, int q, bool camera) {
     if (!fullLoaded()) { emit message(QStringLiteral("Poczekaj na wczytanie pełnej rozdzielczości")); return; }
-    Output::Options o{url.toLocalFile(), side, Output::Space(std::clamp(space, 0, 2)), std::clamp(q, 1, 100)};
+    Output::Options o{url.toLocalFile(), side, Output::Space(std::clamp(space, 0, 2)), std::clamp(q, 1, 100), camera};
     if (QFileInfo(o.path) == QFileInfo(m_path)) { emit message(QStringLiteral("Wybierz inną nazwę: nie nadpisuję oryginału")); return; }
     endStroke(); auto img = m_img; auto ed = m_ed; auto prep = m_prep; const bool ok = settled(); QPointer<Document> self(this); jobs(1);
     m_pool.start([=] { const QString e = Output::save(*img, ed, o, ok ? &prep : nullptr); if (self) QMetaObject::invokeMethod(self.data(), [=] { self->jobs(-1); emit self->message(e.isEmpty() ? QStringLiteral("Zapisano %1").arg(QFileInfo(o.path).fileName()) : e); }, Qt::QueuedConnection); });

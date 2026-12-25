@@ -1,5 +1,6 @@
 #pragma once
 #include "Develop.h"
+#include "Exif.h"
 #include <QByteArray>
 #include <QDateTime>
 #include <QImage>
@@ -12,7 +13,7 @@ struct RawImage {
     std::vector<uint16_t> px;      // RGBA, half float, liniowe RGB aparatu
     CameraColor color;
     int lw = 0, lh = 0; std::vector<float> tone; // pomniejszona mapa jasności dla dodge & burn
-    QString camera, info;
+    QString camera, info; ExifInfo exif;
     bool half = false;
     QImage preview;                // osadzony JPEG (tylko na czas wczytywania)
 };

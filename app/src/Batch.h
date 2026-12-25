@@ -36,7 +36,7 @@ public:
     Q_INVOKABLE QString exportFolder(const QString &photo) const;
     Q_INVOKABLE static QString localPath(const QUrl &u) { return u.toLocalFile(); }
     Q_INVOKABLE static QString shownPath(const QString &p);
-    // options: folder, ext ("jpg"/"tif"), side, space, quality, replace
+    // options: folder, ext ("jpg"/"tif"/"psd"), side, space, quality, replace, camera
     Q_INVOKABLE void exportPhotos(const QStringList &photos, const QVariantMap &options);
     Q_INVOKABLE void cancelExport() { *m_stop = true; }
     Q_INVOKABLE static QVariant setting(const QString &key, const QVariant &def);

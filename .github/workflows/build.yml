@@ -79,6 +79,26 @@ jobs:
           rm dist\Lico\test_*.exe, dist\Lico\Qt6Test.dll
           if (-not (Test-Path win_export.jpg) -or -not (Test-Path win_okno.png)) { echo 'brak plików wynikowych'; $script:bad = 1 }
           exit $script:bad
+      - name: Instalator
+        timeout-minutes: 6
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit 1 } }
+          $ver = [regex]::Match((Get-Content app\CMakeLists.txt -Raw), 'project\(Lico VERSION ([0-9.]+)').Groups[1].Value
+          & $iscc /Q "/DVer=$ver" "/DSrc=$pwd\dist\Lico" "/DOut=$pwd\setup" app\win\lico.iss
+          if ($LASTEXITCODE) { exit 1 }
+          # próba na czysto: instalacja, eksport zainstalowanym programem, aktualizacja, usunięcie
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $exe = (Get-ChildItem setup\*.exe).FullName; $to = "$env:TEMP\Lico próba"
+          foreach ($i in 1, 2) { $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$to`"" -PassThru -Wait; if ($p.ExitCode) { echo "instalacja: $($p.ExitCode)"; exit 1 } }
+          $v = (Get-Item "$to\Lico.exe").VersionInfo; echo "$($v.ProductName) $($v.ProductVersion)"; if ($v.ProductVersion -ne $ver) { exit 1 }
+          $p = Start-Process "$to\Lico.exe" -ArgumentList '--export', 'win_inst.psd', 'test.dng' -PassThru -Wait; if ($p.ExitCode -or -not (Test-Path win_inst.psd)) { echo 'zainstalowany program nie działa'; exit 1 }
+          if (-not (Test-Path 'HKCU:\Software\Classes\Applications\Lico.exe\SupportedTypes')) { echo 'brak wpisu Otwórz za pomocą'; exit 1 }
+          $p = Start-Process "$to\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait; Start-Sleep 3
+          if ((Test-Path "$to\Lico.exe") -or (Test-Path 'HKCU:\Software\Classes\Applications\Lico.exe')) { echo 'odinstalowanie zostawiło pliki'; exit 1 }
+          rm win_inst.psd; echo "instalator: $([math]::Round((Get-Item $exe).Length / 1MB)) MB"
+      - uses: actions/upload-artifact@v4
+        with: { name: Lico-instalator, path: setup, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: zrzuty, path: 'win*.*', if-no-files-found: ignore }

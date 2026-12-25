@@ -12,7 +12,7 @@ Popup {
     property int groups: 31
     readonly property var targets: scope ? all : picked
     function start() { source = photos.currentPath(); picked = photos.selectedPaths().filter(x => x !== source); all = photos.visiblePaths().filter(x => x !== source); scope = 0; groups = batch.setting("syncGroups", 31); open() }
-    anchors.centerIn: Overlay.overlay; modal: true; padding: 24; width: 420
+    anchors.centerIn: Overlay.overlay; modal: true; focus: true; padding: 24; width: 420
     background: Rectangle { color: "#292929"; radius: 16 }
     Overlay.modal: Rectangle { color: "#99000000" }
     contentItem: Column {

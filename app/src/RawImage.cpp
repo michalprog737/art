@@ -58,6 +58,8 @@ RawPtr RawLoader::load(const QString &path, bool half, QString *error) {
     if (O.aperture > 0) inf << QStringLiteral("f/%1").arg(O.aperture, 0, 'g', 2);
     if (O.shutter > 0) inf << (O.shutter < 0.4 ? QStringLiteral("1/%1 s").arg(std::lround(1 / O.shutter)) : QStringLiteral("%1 s").arg(O.shutter, 0, 'g', 2));
     if (O.iso_speed > 0) inf << QStringLiteral("ISO %1").arg(std::lround(O.iso_speed));
+    auto text = [](const char *s, size_t n) { return QString::fromUtf8(s, qstrnlen(s, n)).trimmed(); }; const auto &L = r->imgdata.lens; auto &X = out->exif;
+    X.make = text(I.make, sizeof I.make); X.model = out->camera; X.lens = text(L.Lens, sizeof L.Lens); X.artist = text(O.artist, sizeof O.artist); if (O.timestamp > 0) X.time = QDateTime::fromSecsSinceEpoch(O.timestamp); X.iso = O.iso_speed; X.shutter = O.shutter; X.aperture = O.aperture; X.focal = O.focal_len; X.focal35 = L.FocalLengthIn35mmFormat;
     out->info = inf.join(QStringLiteral("  "));
     int e = 0; libraw_processed_image_t *im = r->dcraw_make_mem_image(&e); if (!im) return fail(e);
     r.reset(); // zwalnia bufory RAW przed alokacją wyniku

@@ -60,10 +60,10 @@ void Batch::setSetting(const QString &k, const QVariant &v) { QSettings().setVal
 QString Batch::exportFolder(const QString &photo) const { return photo.isEmpty() ? QString() : QFileInfo(photo).absolutePath() + QStringLiteral("/Eksport"); }
 QString Batch::shownPath(const QString &p) { return QDir::toNativeSeparators(p); }
 void Batch::exportPhotos(const QStringList &photos, const QVariantMap &o) {
-    const QString dir = o["folder"].toString(), ext = o["ext"].toString() == u"tif" ? QStringLiteral("tif") : QStringLiteral("jpg"); if (exporting() || photos.isEmpty() || dir.isEmpty()) return;
+    const QString dir = o["folder"].toString(), x = o["ext"].toString(), ext = x == u"tif" || x == u"psd" ? x : QStringLiteral("jpg"); if (exporting() || photos.isEmpty() || dir.isEmpty()) return;
     if (!QDir().mkpath(dir)) { emit message(QStringLiteral("Nie można utworzyć folderu %1").arg(shownPath(dir)), QString()); return; }
     if (m_doc) { m_doc->endStroke(); m_doc->flush(); } *m_stop = false; m_done = 0; m_total = int(photos.size()); m_now.clear(); emit progress();
-    Output::Options base; base.longSide = std::max(0, o["side"].toInt()); base.space = Output::Space(std::clamp(o["space"].toInt(), 0, 2)); base.quality = std::clamp(o.value("quality", 95).toInt(), 1, 100); const bool replace = o["replace"].toBool(); auto stop = m_stop; QPointer<Batch> self(this);
+    Output::Options base; base.longSide = std::max(0, o["side"].toInt()); base.space = Output::Space(std::clamp(o["space"].toInt(), 0, 2)); base.quality = std::clamp(o.value("quality", 95).toInt(), 1, 100); base.camera = o.value("camera", true).toBool(); const bool replace = o["replace"].toBool(); auto stop = m_stop; QPointer<Batch> self(this);
     m_slow.start([=] {
         auto post = [&](auto fn) { if (self) QMetaObject::invokeMethod(self.data(), fn, Qt::QueuedConnection); }; QSet<QString> used; QStringList bad; QString why; int good = 0, n = 0;
         for (auto &p : photos) { // po jednym naraz: pełne a7R II to ok. 1 GB pamięci

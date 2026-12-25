@@ -9,7 +9,7 @@ Popup { // bez przyciemnienia, żeby widzieć zmianę na zdjęciu
     property bool ready: false
     property bool saving: false
     property int groups: 60
-    padding: 14; width: 312; onAboutToShow: saving = false
+    padding: 14; width: 312; focus: true; onAboutToShow: saving = false
     background: Rectangle { color: "#333333"; radius: 12; border.color: "#454545" }
     contentItem: Column {
         spacing: 6

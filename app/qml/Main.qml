@@ -30,11 +30,19 @@ ApplicationWindow {
     function askExport() { if (developing ? doc.ready : lib.selected > 0) exportPop.start(developing) }
     function askSync() { if (lib.currentRow >= 0 && lib.count > 1) syncPop.start() }
     property bool sure: false // zamknięcie mimo trwającego eksportu
-    onClosing: c => { if (batch.exporting && !sure) { c.accepted = false; quitPop.open() } }
+    onClosing: c => { if (batch.exporting && !sure) { c.accepted = false; quitPop.open(); return } if (visibility !== Window.FullScreen) batch.setSetting("window", [normal.x, normal.y, normal.width, normal.height, visibility === Window.Maximized ? 1 : 0].map(Math.round).join(" ")) }
+    property rect normal: Qt.rect(x, y, width, height) // ostatni rozmiar niezmaksymalizowanego okna
+    function keepSize() { if (visibility === Window.Windowed) normal = Qt.rect(x, y, width, height) }
+    onWidthChanged: Qt.callLater(keepSize); onHeightChanged: Qt.callLater(keepSize); onXChanged: Qt.callLater(keepSize); onYChanged: Qt.callLater(keepSize)
+    function restoreSize() { // tylko gdy okno zmieści się na ekranie: monitor mógł się zmienić
+        const v = String(batch.setting("window", "")).split(" ").map(Number); if (v.length !== 5 || v.some(isNaN)) return
+        if (v[2] >= minimumWidth && v[3] >= minimumHeight && v[2] <= Screen.desktopAvailableWidth && v[3] <= Screen.desktopAvailableHeight) { width = v[2]; height = v[3]; const s = Qt.application.screens.find(q => v[0] + v[2] / 2 > q.virtualX && v[0] + v[2] / 2 < q.virtualX + q.width && v[1] >= q.virtualY && v[1] < q.virtualY + q.height - 80); if (s) { x = v[0]; y = v[1] } }
+        if (v[4]) visibility = Window.Maximized
+    }
     Document { id: doc; onMessage: t => toast.show(t); onSaved: p => lib.refresh(p) }
     Batch { id: batch; document: doc; photos: lib; onMessage: (t, u) => toast.show(t, u) }
     PhotoModel { id: lib; onMessage: t => toast.show(t) }
-    Component.onCompleted: browser.focusGrid()
+    Component.onCompleted: { restoreSize(); browser.focusGrid() }
 
     Shortcut { sequence: "Ctrl+Z"; enabled: win.developing; onActivated: doc.undo() }
     Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: win.developing; onActivated: doc.redo() }
@@ -47,6 +55,7 @@ ApplicationWindow {
     Shortcut { sequence: "G"; onActivated: win.go("browse") }
     Shortcut { sequence: "PgDown"; onActivated: win.step(1) }
     Shortcut { sequence: "PgUp"; onActivated: win.step(-1) }
+    Shortcut { sequence: "F1"; onActivated: helpPop.open() }
     Shortcut { sequence: "F11"; onActivated: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.developing; onActivated: win.clean = !win.clean }
     Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); enabled: !win.painting; onActivated: lib.rate(index) } }
@@ -81,6 +90,7 @@ ApplicationWindow {
         anchors { left: parent.left; right: parent.right; leftMargin: 14; rightMargin: 14 } height: 52; spacing: 4
         Text { text: "Lico"; color: Theme.ink; font.pixelSize: 19; font.weight: Font.DemiBold; Layout.rightMargin: 10 }
         Btn { text: "Otwórz"; onClicked: openDlg.open() }
+        IconBtn { objectName: "helpBtn"; glyph: "help"; hint: "Skróty klawiszowe (F1)"; onClicked: helpPop.open() }
         Item { id: gap; Layout.fillWidth: true }
         readonly property bool tight: win.width < 1300 // wąskie okno: ikony zamiast napisów
         Btn { text: "Cofnij"; visible: win.developing && !head.tight; enabled: doc.canUndo; onClicked: doc.undo() }
@@ -166,9 +176,10 @@ ApplicationWindow {
     DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }
     FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }
     ExportPopup { id: exportPop; document: doc; batch: batch; photos: lib }
+    HelpPopup { id: helpPop }
     SyncPopup { id: syncPop; batch: batch; photos: lib }
     PresetPopup { id: presetPop; batch: batch; photos: lib; ready: doc.ready; x: win.width - width - 8; y: single ? 190 : 56 }
-    Popup { id: quitPop; objectName: "quit"; anchors.centerIn: Overlay.overlay; modal: true; padding: 24; width: 400; background: Rectangle { color: "#292929"; radius: 16 } Overlay.modal: Rectangle { color: "#99000000" }
+    Popup { id: quitPop; objectName: "quit"; anchors.centerIn: Overlay.overlay; modal: true; focus: true; padding: 24; width: 400; background: Rectangle { color: "#292929"; radius: 16 } Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: Column { spacing: 14
             Text { text: "Trwa eksport"; color: Theme.ink; font.pixelSize: 20; font.weight: Font.DemiBold }
             Text { width: parent.width; wrapMode: Text.WordWrap; lineHeight: 1.2; color: "#c9c9c9"; font.pixelSize: 14; text: "Gotowe: " + batch.done + " z " + batch.total + ". Jeśli zamkniesz program, pozostałe zdjęcia nie zostaną zapisane." }

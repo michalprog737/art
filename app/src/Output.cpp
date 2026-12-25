@@ -1,4 +1,6 @@
 #include "Output.h"
+#include "Psd.h"
+#include <QBuffer>
 #include <QColorSpace>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -73,7 +75,7 @@ QImage toSrgb(QImage r) {
     if (r.isNull()) return r; r.convertTo(QImage::Format_RGBX64); static const Xf x(iccProfile(SRGB), TYPE_RGBA_16, TYPE_RGB_8); QImage o(r.size(), QImage::Format_RGB888);
     for (int y = 0; y < r.height(); y++) cmsDoTransform(x.t, r.constScanLine(y), o.scanLine(y), r.width()); return o;
 }
-static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &path) {
+static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &path, const ExifInfo &x) {
 #ifdef Q_OS_WIN
     TIFF *t = TIFFOpenW(reinterpret_cast<const wchar_t *>(path.utf16()), "w");
 #else
@@ -84,23 +86,31 @@ static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &pa
     TIFFSetField(t, TIFFTAG_IMAGEWIDTH, w); TIFFSetField(t, TIFFTAG_IMAGELENGTH, h); TIFFSetField(t, TIFFTAG_SAMPLESPERPIXEL, 3); TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, 16);
     TIFFSetField(t, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB); TIFFSetField(t, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG); TIFFSetField(t, TIFFTAG_COMPRESSION, COMPRESSION_LZW); TIFFSetField(t, TIFFTAG_PREDICTOR, 2);
     TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, 64); TIFFSetField(t, TIFFTAG_ICCPROFILE, uint32_t(icc.size()), icc.constData());
+    TIFFSetField(t, TIFFTAG_XRESOLUTION, 300.f); TIFFSetField(t, TIFFTAG_YRESOLUTION, 300.f); TIFFSetField(t, TIFFTAG_RESOLUTIONUNIT, RESUNIT_INCH); TIFFSetField(t, TIFFTAG_SOFTWARE, "Lico");
+    const bool shot = x.shutter > 0 || x.aperture > 0 || x.focal > 0 || x.iso > 0 || x.time.isValid() || !x.lens.isEmpty(); /* pustego katalogu EXIF nie da się zapisać */ const QByteArray when = x.time.isValid() ? x.time.toString(QStringLiteral("yyyy:MM:dd HH:mm:ss")).toUtf8() : QByteArray(); auto str = [&](uint32_t tag, const QByteArray &s) { if (!s.isEmpty()) TIFFSetField(t, tag, s.constData()); };
+    str(TIFFTAG_MAKE, x.make.toUtf8()); str(TIFFTAG_MODEL, x.model.toUtf8()); str(TIFFTAG_ARTIST, x.artist.toUtf8()); str(TIFFTAG_DATETIME, when); if (shot) TIFFSetField(t, TIFFTAG_EXIFIFD, uint64_t(0)); // miejsce na adres, uzupełniany niżej
     std::vector<uint16_t> row(size_t(w) * 3); bool ok = true;
     for (int y = 0; y < h && ok; y++) { auto *s = reinterpret_cast<const uint16_t *>(im.constScanLine(y)); for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) row[x * 3 + c] = s[x * 4 + c]; ok = TIFFWriteScanline(t, row.data(), y) == 1; }
+    if (ok && shot) { uint64_t at = 0; ok = TIFFWriteDirectory(t) && !TIFFCreateEXIFDirectory(t);
+        if (x.shutter > 0) TIFFSetField(t, EXIFTAG_EXPOSURETIME, x.shutter); if (x.aperture > 0) TIFFSetField(t, EXIFTAG_FNUMBER, x.aperture); if (x.focal > 0) TIFFSetField(t, EXIFTAG_FOCALLENGTH, x.focal); if (x.focal35 > 0) TIFFSetField(t, EXIFTAG_FOCALLENGTHIN35MMFILM, x.focal35);
+        if (x.iso > 0) { const uint16_t v = uint16_t(std::min(65535., x.iso)); TIFFSetField(t, EXIFTAG_ISOSPEEDRATINGS, 1, &v); } str(EXIFTAG_DATETIMEORIGINAL, when); str(EXIFTAG_LENSMODEL, x.lens.toUtf8());
+        ok = ok && TIFFWriteCustomDirectory(t, &at) && TIFFSetDirectory(t, 0) && TIFFSetField(t, TIFFTAG_EXIFIFD, at) && TIFFWriteDirectory(t); }
     ok = TIFFFlush(t) && ok; TIFFClose(t); return ok;
 }
 QString save(const RawImage &im, const Edit &e, const Options &o, const Prepared *prep) {
+    const QString suf = QFileInfo(o.path).suffix().toLower(), tmp = o.path + QStringLiteral(".part"); const ExifInfo meta = o.camera ? im.exif : ExifInfo();
+    auto swap = [&](bool ok) { if (ok) { QFile::remove(o.path); ok = QFile::rename(tmp, o.path); } if (!ok) QFile::remove(tmp); return ok; }; // zapis do pliku tymczasowego i podmiana: przerwany eksport nie niszczy istniejącego pliku
+    if (suf == u"psd") { const QString err = Psd::write(im, e, tmp, prep, meta.tiff(im.width, im.height, false)); return !swap(err.isEmpty()) ? err.isEmpty() ? QStringLiteral("Nie udało się zapisać pliku") : err : QString(); }
     QImage r = render(im, e, 0, prep); if (r.isNull()) return QStringLiteral("Za mało pamięci");
     if (o.longSide > 0 && std::max(r.width(), r.height()) > o.longSide) r = r.scaled(o.longSide, o.longSide, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX64);
     const QByteArray icc = iccProfile(o.space); Xf x(icc, TYPE_RGBA_16, TYPE_RGBA_16); if (!x.t) return QStringLiteral("Błąd profilu kolorów");
     uchar *b = r.bits(); const auto bpl = r.bytesPerLine(); const int w = r.width();
     parallelRows(r.height(), [&](int p, int q) { for (int y = p; y < q; y++) { cmsDoTransform(x.t, b + bpl * y, b + bpl * y, w); auto *l = reinterpret_cast<uint16_t *>(b + bpl * y); for (int i = 0; i < w; i++) l[i * 4 + 3] = 65535; } });
-    // zapis do pliku tymczasowego i podmiana: przerwany eksport nie niszczy istniejącego pliku
-    const QString suf = QFileInfo(o.path).suffix().toLower(), tmp = o.path + QStringLiteral(".part"); bool ok;
-    if (suf == u"tif" || suf == u"tiff") ok = writeTiff(r, icc, tmp);
-    else { QImage j = r.convertToFormat(QImage::Format_RGB888); j.setColorSpace(QColorSpace::fromIccProfile(icc)); ok = j.save(tmp, "JPG", o.quality); }
-    if (ok) { QFile::remove(o.path); ok = QFile::rename(tmp, o.path); }
-    if (!ok) { QFile::remove(tmp); return QStringLiteral("Nie udało się zapisać pliku"); }
-    return {};
+    bool ok;
+    if (suf == u"tif" || suf == u"tiff") ok = writeTiff(r, icc, tmp, meta);
+    else { QImage j = r.convertToFormat(QImage::Format_RGB888); r = {}; j.setColorSpace(QColorSpace::fromIccProfile(icc)); j.setDotsPerMeterX(11811); j.setDotsPerMeterY(11811); QByteArray b; QBuffer q(&b); q.open(QIODevice::WriteOnly); QFile f(tmp);
+        ok = j.save(&q, "JPG", o.quality); if (ok) b = ExifInfo::intoJpeg(b, meta.tiff(j.width(), j.height(), o.space == SRGB)); ok = ok && f.open(QIODevice::WriteOnly) && f.write(b) == b.size() && f.flush(); f.close(); }
+    return swap(ok) ? QString() : QStringLiteral("Nie udało się zapisać pliku");
 }
 QByteArray monitorProfile([[maybe_unused]] void *win) {
 #ifdef Q_OS_WIN

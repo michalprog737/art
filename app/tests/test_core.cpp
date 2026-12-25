@@ -1,5 +1,7 @@
 #include "Output.h"
 #include "Pack.h"
+#include "Psd.h"
+#include <QtEndian>
 #include <QJsonDocument>
 #include "Sidecar.h"
 #include <QColorSpace>
@@ -170,6 +172,31 @@ private slots:
         const Pack bad = Pack::fromJson({{"groups", 63}, {"develop", QJsonObject{{"exposure", 900}, {"obce", 1}}}, {"separation", QJsonObject{{"smooth", -4}}}}); QCOMPARE(bad.develop["exposure"].toDouble(), 5.); QVERIFY(!bad.develop.contains("obce")); QCOMPARE(bad.smooth, .1);
     }
     void whiteBalanceWithoutDecoding() { for (const QString &f : QStringList{qEnvironmentVariable("LICO_TEST_RAW")} + qEnvironmentVariable("LICO_REAL_RAW").split(u';', Qt::SkipEmptyParts)) { bool ok = false; const auto c = RawLoader::color(f, &ok); QVERIFY(ok); const auto im = RawLoader::load(f, true); QVERIFY(im); QCOMPARE(c.temp, im->color.temp); QCOMPARE(c.tint, im->color.tint); } }
+    // ——— eksport: dane aparatu i PSD ———
+    static QByteArray bytes(const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }
+    void cameraDataInExports() {
+        QTemporaryDir d; auto im = RawLoader::load(qEnvironmentVariable("LICO_TEST_RAW"), true); QVERIFY(im); RawImage r = *im; r.exif = {"Sony", "ILCE-6300", QStringLiteral("Obiektyw ż"), {}, QDateTime({2026, 5, 4}, {3, 2, 1}), 320, 1 / 4000., 2.8, 85, 127}; const Edit e(Develop::defaults(r.color));
+        for (auto *x : {"jpg", "tif", "psd"}) { const QString p = d.filePath(QStringLiteral("a.") + x), q = d.filePath(QStringLiteral("b.") + x); QCOMPARE(Output::save(r, e, {p}), QString()); Output::Options o{q}; o.camera = false; QCOMPARE(Output::save(r, e, o), QString()); const auto a = bytes(p), b = bytes(q); for (auto *t : {"ILCE-6300", "2026:05:04 03:02:01", "Obiektyw \xC5\xBC"}) { QVERIFY2(a.contains(t), x); QVERIFY2(!b.contains(t), x); } }
+        const QByteArray j = bytes(d.filePath("a.jpg")); QVERIFY(j.startsWith("\xFF\xD8\xFF\xE1")); QCOMPARE(j.mid(6, 4), QByteArray("Exif")); const auto *t = reinterpret_cast<const uchar *>(j.constData()) + 12; auto find = [&](quint32 at, int tag) { for (int i = 0, n = qFromLittleEndian<quint16>(t + at); i < n; i++) { const uchar *k = t + at + 2 + i * 12; if (qFromLittleEndian<quint16>(k) == tag) return k + 8; } return static_cast<const uchar *>(nullptr); };
+        const auto *sub = find(8, 0x8769); QVERIFY(sub); const quint32 x = qFromLittleEndian<quint32>(sub); QCOMPARE(int(qFromLittleEndian<quint16>(find(x, 0x8827))), 320); const auto *ex = t + qFromLittleEndian<quint32>(find(x, 0x829A)); QCOMPARE(qFromLittleEndian<quint32>(ex), 1u); QCOMPARE(qFromLittleEndian<quint32>(ex + 4), 4000u);
+        QImage back(d.filePath("a.jpg")); QCOMPARE(back.width(), r.width); QVERIFY(back.colorSpace().isValid()); QVERIFY(!QImage(d.filePath("a.tif")).isNull());
+    }
+    void photoshopCurveMatches() {
+        for (const Layer::Curve &c : {Layer::Curve{{0, 0}, {1, 1}}, {{0, 0}, {.25, .15}, {.75, .88}, {1, 1}}, {{0, .06}, {.2, .2}, {.5, .56}, {1, .97}}, {{.1, 0}, {.3, .2}, {.5, .65}, {.9, 1}}, {{0, 1}, {.4, .7}, {1, 0}}}) { QVERIFY(Psd::splinePoints(c).size() <= 16); QVERIFY2(Psd::splineError(c) < 2 / 255., qPrintable(QString::number(Psd::splineError(c) * 255))); }
+        qInfo("bardzo ostra krzywa: %.1f/255", Psd::splineError({{0, .1}, {.1, .1}, {.12, .5}, {1, .9}}) * 255);
+        QCOMPARE(Psd::splinePoints({{0, 0}, {.5, .5}, {1, 1}}).size(), size_t(3));
+    }
+    void psdLayers() {
+        QTemporaryDir d; const QString p = d.filePath("a.psd"); auto im = RawLoader::load(qEnvironmentVariable("LICO_TEST_RAW"), true); QVERIFY(im); Edit e(Develop::defaults(im->color)); for (int t = 0; t < 5; t++) { Layer l = Layer::make(Layer::Type(t)); l.mode = t * 3; l.op = 70; e.layers.push_back(l); } e.layers[0].name = QStringLiteral("Żółć"); e.layers[0].curve[0] = {{0, 0}, {.5, .6}, {1, 1}}; e.layers[1].on = false; e.layers[4].mask = dot(Mask::sizeFor(im->full), 100, 100); Layer s = Layer::make(Layer::BlackWhite); s.v[7] = 50; e.layers.push_back(s);
+        QCOMPARE(Output::save(*im, e, {p}), QString()); const QByteArray f = bytes(p); QDataStream q(f); auto u16 = [&] { quint16 v; q >> v; return int(v); }; auto u32 = [&] { quint32 v; q >> v; return v; }; auto tag = [&] { QByteArray b(4, 0); q.readRawData(b.data(), 4); return b; };
+        QCOMPARE(tag(), QByteArray("8BPS")); QCOMPARE(u16(), 1); q.skipRawData(6); QCOMPARE(u16(), 3); QCOMPARE(int(u32()), im->height); QCOMPARE(int(u32()), im->width); QCOMPARE(u16(), 16); QCOMPARE(u16(), 3); q.skipRawData(u32()); q.skipRawData(u32()); const quint32 sec = u32(); const qint64 end = q.device()->pos() + sec; QCOMPARE(u32(), 0u); QCOMPARE(u32(), 0u); QCOMPARE(tag(), QByteArray("8BIM")); QCOMPARE(tag(), QByteArray("Lr16")); const quint32 lr = u32(); QCOMPARE(q.device()->pos() + lr, end); const int n = u16(); QCOMPARE(n, 7);
+        QStringList modes, keys; std::vector<std::vector<quint32>> len(n); int hidden = 0; for (int i = 0; i < n; i++) { q.skipRawData(16); for (int c = u16(); c; c--) { u16(); len[i].push_back(u32()); } QCOMPARE(tag(), QByteArray("8BIM")); modes << tag(); quint8 op, cl, fl, z; q >> op >> cl >> fl >> z; QCOMPARE(int(op), i && i < 6 ? 179 : 255); hidden += !!(fl & 2); const quint32 x = u32(); const qint64 stop = q.device()->pos() + x; q.skipRawData(u32()); q.skipRawData(u32()); quint8 nl; q >> nl; q.skipRawData((nl + 4) / 4 * 4 - 1); QString k; while (q.device()->pos() < stop) { QCOMPARE(tag(), QByteArray("8BIM")); k = tag(); const quint32 m = u32(); QCOMPARE(m & 3, 0u); q.skipRawData(m); } QCOMPARE(q.device()->pos(), stop); keys << k; }
+        QCOMPARE(modes.join('|'), QStringLiteral("norm|norm|idiv|scrn|over|lLit|norm")); QCOMPARE(keys.join('|'), QStringLiteral("luni|curv|levl|blwh|selc|SoCo|luni")); QCOMPARE(hidden, 1); QCOMPARE(len[5].size(), size_t(5)); QCOMPARE(len[6].size(), size_t(3));
+        // pierwszy kanał spodu po rozpakowaniu = wywołane zdjęcie bez warstw
+        Edit flat = e; flat.layers.clear(); const QImage a = Output::render(*im, flat), m = Output::render(*im, e); const int w = im->width, h = im->height; QCOMPARE(u16(), 3); QByteArray z(4, 0); qToBigEndian(quint32(w * h * 2), z.data()); z += f.mid(q.device()->pos(), len[0][0] - 2); const QByteArray o = qUncompress(z); QCOMPARE(o.size(), qsizetype(w) * h * 2); for (int y = 0; y < h; y += 37) { uint16_t v = 0; for (int x = 0; x < w; x++) { v = uint16_t(v + qFromBigEndian<quint16>(o.constData() + (y * w + x) * 2)); QCOMPARE(v, reinterpret_cast<const uint16_t *>(a.constScanLine(y))[x * 4]); } }
+        // obraz złożony = eksport z warstwami
+        QCOMPARE(f.size(), end + 2 + qint64(w) * h * 6); int mx = 0; for (int c = 0; c < 3; c++) for (int y = 0; y < h; y += 37) for (int x = 0; x < w; x += 11) mx = std::max(mx, std::abs(int(qFromBigEndian<quint16>(f.constData() + end + 2 + ((qint64(c) * h + y) * w + x) * 2)) - int(reinterpret_cast<const uint16_t *>(m.constScanLine(y))[x * 4 + c]))); QVERIFY2(mx <= 40, qPrintable(QString::number(mx)));
+    }
 };
 QTEST_MAIN(T)
 #include "test_core.moc"

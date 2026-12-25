@@ -105,7 +105,7 @@ public:
     Q_INVOKABLE void fillMask(bool white);
     Q_INVOKABLE void invertMask();
     Q_INVOKABLE QUrl exportName(const QString &ext) const;
-    Q_INVOKABLE void exportTo(const QUrl &url, int longSide, int space, int quality);
+    Q_INVOKABLE void exportTo(const QUrl &url, int longSide, int space, int quality, bool camera = true);
     // dodge & burn: krzywe mają kanały 10..13, parametry klucze "D.0".."D.3", "D.split", "D.protect"
     bool dbPainted() const { return m_ed.db.painted(); }
     Q_INVOKABLE bool dbOn(int level) const { return m_ed.db.on[level == 1]; }

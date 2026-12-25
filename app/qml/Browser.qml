@@ -49,8 +49,7 @@ Item {
                 Pick { width: 130; visible: b.photos.cameras.length > 1; model: ["Każdy aparat", ...b.photos.cameras]; currentIndex: b.photos.camera ? b.photos.cameras.indexOf(b.photos.camera) + 1 : 0; onActivated: i => { b.photos.camera = i ? b.photos.cameras[i - 1] : ""; b.focusGrid() } }
                 Pick { objectName: "ratingFilter"; width: 128; model: ["Każda ocena", "★ i więcej", "★★ i więcej", "★★★ i więcej", "★★★★ i więcej", "★★★★★"]; currentIndex: b.photos.minRating; onActivated: i => { b.photos.minRating = i; b.focusGrid() } }
                 Pick { width: 120; model: ["Wg nazwy", "Wg daty", "Wg oceny"]; currentIndex: b.photos.sorting; onActivated: i => { b.photos.sorting = i; b.focusGrid() } }
-                Slider { id: size; width: 90; height: 34; from: 140; to: 340; value: 200; Accessible.name: "Wielkość miniatur"
-                    background: Rectangle { y: 16; width: size.width; height: 3; radius: 2; color: Theme.line } handle: Rectangle { x: size.visualPosition * (size.width - 13); y: 11; width: 13; height: 13; radius: 7; color: "#f4f4f4" } }
+                Slim { id: size; from: 140; to: 340; value: 200; Accessible.name: "Wielkość miniatur" }
             }
         }
         GridView {
