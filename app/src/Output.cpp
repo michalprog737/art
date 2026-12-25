@@ -60,7 +60,7 @@ Display display(const QByteArray &icc) {
 QImage render(const RawImage &im, const Edit &e, int maxSide, const Prepared *pre) {
     const int step = maxSide > 0 ? std::max(1, std::max(im.width, im.height) / maxSide) : 1, w = im.width / step, h = im.height / step;
     QImage o(w, h, QImage::Format_RGBX64); if (o.isNull()) return o;
-    const auto p = Color::params(im.color, e.dev); const LayerStack ls = LayerStack::build(e.layers); const Prepared own = pre ? *pre : Prepared::build(im, e); const DbStack *db = own.db && own.db->on ? own.db.get() : nullptr; const Retouched *rt = own.rt.get(); const FsMap *fs = own.fs.get(); uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
+    const auto p = Color::params(im.color, e.dev); const LayerStack ls = LayerStack::build(e.layers, im.full); const Prepared own = pre ? *pre : Prepared::build(im, e); const DbStack *db = own.db && own.db->on ? own.db.get() : nullptr; const Retouched *rt = own.rt.get(); const FsMap *fs = own.fs.get(); uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
     std::vector<float> f(65536); for (int i = 0; i < 65536; i++) { qfloat16 q; uint16_t u = i; memcpy(&q, &u, 2); f[i] = q; }
     parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<glsl::vec3> dl(fs ? w : 0); std::vector<float> tmp, tm(fs ? w : 0), gain(w, 1.f); for (int y = a; y < b; y++) { auto *q = reinterpret_cast<uint16_t *>(bits + bpl * y); const uint16_t *s = &im.px[size_t(y) * step * im.width * 4];
         for (int x = 0; x < w; x++, s += step * 4) { const uint16_t *z = rt ? rt->px(im, x * step, y * step) : s; r[x] = {f[z[0]], f[z[1]], f[z[2]]}; }
@@ -74,6 +74,12 @@ QImage render(const RawImage &im, const Edit &e, int maxSide, const Prepared *pr
 QImage toSrgb(QImage r) {
     if (r.isNull()) return r; r.convertTo(QImage::Format_RGBX64); static const Xf x(iccProfile(SRGB), TYPE_RGBA_16, TYPE_RGB_8); QImage o(r.size(), QImage::Format_RGB888);
     for (int y = 0; y < r.height(); y++) cmsDoTransform(x.t, r.constScanLine(y), o.scanLine(y), r.width()); return o;
+}
+QImage toWork(QImage r) {
+    if (r.isNull()) return r; if (r.colorSpace().isValid() && r.colorSpace().colorModel() != QColorSpace::ColorModel::Rgb) r = r.convertedToColorSpace(QColorSpace::SRgb); // CMYK i szarości z profilem
+    QByteArray icc = r.colorSpace().isValid() ? r.colorSpace().iccProfile() : QByteArray(); if (icc.isEmpty()) icc = iccProfile(SRGB); r.convertTo(QImage::Format_RGBA64); if (r.isNull()) return r; const QByteArray wk = workProfile(), std = iccProfile(SRGB); auto b = cmsOpenProfileFromMem(wk.constData(), wk.size()); cmsHTRANSFORM t = nullptr;
+    for (auto &p : {icc, std}) if (!t) if (auto a = cmsOpenProfileFromMem(p.constData(), p.size())) { if (cmsGetColorSpace(a) == cmsSigRgbData) t = cmsCreateTransform(a, TYPE_RGBA_16, b, TYPE_RGBA_16, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION | cmsFLAGS_NOOPTIMIZE | cmsFLAGS_COPY_ALPHA); cmsCloseProfile(a); }
+    cmsCloseProfile(b); if (!t) return {}; uchar *q = r.bits(); const auto bpl = r.bytesPerLine(); const int w = r.width(); parallelRows(r.height(), [&](int a, int e) { for (int y = a; y < e; y++) cmsDoTransform(t, q + bpl * y, q + bpl * y, w); }); cmsDeleteTransform(t); r.setColorSpace({}); return r;
 }
 static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &path, const ExifInfo &x) {
 #ifdef Q_OS_WIN

@@ -16,7 +16,7 @@ struct Sidecar {
     static Sidecar update(const QString &photo, const std::function<void(Sidecar &)> &fn, bool *ok = nullptr); // odczyt i zapis pod blokadą: oceny i edycja nie nadpisują się nawzajem
     bool hasEdit() const { return root.contains("develop") || root.contains("layers") || root.contains("dodgeBurn") || root.contains("retouch"); }
     void setEdit(const Edit &e, const Develop &def);
-    Edit edit(const QString &photo, const Develop &def) const; // razem z maskami z pliku .lico-maski
+    Edit edit(const QString &photo, const Develop &def) const; // razem z maskami i grafiką z plików .lico-maski i .lico-grafika
     QString developKey() const; // zmienia się tylko, gdy zmienia się wygląd zdjęcia
 };
 void applyJson(Develop &d, const QJsonObject &o);

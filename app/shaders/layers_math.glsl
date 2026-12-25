@@ -4,7 +4,8 @@ struct LayerP {
     vec4 h;     // typ, tryb mieszania, krycie 0..1, numer maski + 1 (0 = bez maski)
     vec4 p[10]; // parametry zależne od typu
 };
-// Typy: 1 krzywe i poziomy (tablica LUT), 2 czarno-biały, 3 kolor selektywny, 4 jednolity kolor
+// Typy: 1 krzywe i poziomy (tablica LUT), 2 czarno-biały, 3 kolor selektywny, 4 jednolity kolor, 5 grafika (kolor w parametrze lut, krycie wliczone w maskę; p[0], p[1]: przekształcenie, p[2]: wymiary i skala maski)
+// p[9]: y = numer grafiki, którą zamyka ta warstwa, z = grafika z dopasowaniami tylko dla niej, w = warstwa działa tylko na grafikę poniżej
 FN float max3(vec3 c) { return max(c.x, max(c.y, c.z)); }
 FN float min3(vec3 c) { return min(c.x, min(c.y, c.z)); }
 FN float softCurve(float b) { return b <= 0.25f ? ((16.0f * b - 12.0f) * b + 4.0f) * b : pow(b, 0.5f); }

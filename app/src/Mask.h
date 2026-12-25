@@ -8,6 +8,7 @@
 #include <vector>
 // Maska 16-bitowa z kafli. Kafle są niezmienne i współdzielone: krok historii pamięta tylko to, co się zmieniło,
 // a podgląd wysyła do karty wyłącznie nowe kafle.
+class QTransform;
 class Mask {
 public:
     static constexpr int TS = 256;
@@ -21,11 +22,14 @@ public:
     void row(int y, int W, int H, float *out) const; // wiersz maski rozciągniętej do W×H, próbkowanie jak na GPU
     std::shared_ptr<const Mask> inverted() const;
     std::shared_ptr<const Mask> resized(QSize s) const;
+    float at(double u, double v) const; // jedna wartość, u i v w 0..1
+    std::shared_ptr<const Mask> warped(QSize s, const QTransform &toOld) const; // nowa maska, której punkt (0..1) bierze wartość ze wskazanego miejsca starej; poza nią jak puste kafle
     double mean() const;  // jaka część zdjęcia jest odsłonięta
     bool empty() const;   // cała czarna
     QImage thumb(int side) const;
     void newUid();
     static QString pathFor(const QString &photo) { return photo + QStringLiteral(".lico-maski"); }
+    QByteArray pack() const; static std::shared_ptr<const Mask> unpack(const QByteArray &b);
     static bool save(const QString &photo, const std::vector<std::shared_ptr<const Mask>> &m); // brak masek usuwa plik
     static QHash<QString, std::shared_ptr<const Mask>> load(const QString &photo);
 };

@@ -44,7 +44,7 @@ QByteArray levels(const Layer &l) {
     return block("levl", b.b);
 }
 QByteArray selective(const Layer &l) { Bytes b; b << quint16(1) << quint16(l.v[36] > .5); for (int i = 0; i < 4; i++) b << qint16(0); for (int i = 0; i < 36; i++) b << qint16(std::lround(l.v[i])); return block("selc", b.b); }
-QByteArray solid(const Layer &l) { const auto s = LayerStack::build({[&] { Layer q = l; q.on = true; q.op = 100; q.mask.reset(); return q; }()}); const auto &p = s.p[0].p[0]; const double v[] = {p.x * 255., p.y * 255., p.z * 255.}; Bytes b; b << quint32(16); b.uni({}).key("null"); b << quint32(1); b.rgb("Clr ", v); return block("SoCo", b.b); }
+QByteArray solid(const Layer &l) { const auto s = LayerStack::build({[&] { Layer q = l; q.on = true; q.op = 100; q.mask.reset(); q.clip = false; return q; }()}, {1, 1}); const auto &p = s.p[0].p[0]; const double v[] = {p.x * 255., p.y * 255., p.z * 255.}; Bytes b; b << quint32(16); b.uni({}).key("null"); b << quint32(1); b.rgb("Clr ", v); return block("SoCo", b.b); }
 QByteArray blackWhite(const Layer &l) {
     Bytes b; b << quint32(16); b.uni({}).key("null"); b << quint32(10); int i = 0; for (auto *k : {"Rd  ", "Yllw", "Grn ", "Cyn ", "Bl  ", "Mgnt"}) { b.key(k).raw("long"); b << qint32(std::lround(l.v[i++])); }
     const double t[] = {225, 211, 179}; b.key("useTint").raw("bool"); b << quint8(0); b.rgb("tintColor", t).key("bwPresetKind").raw("long"); b << qint32(1); b.key("blackAndWhitePresetFileName").raw("TEXT").uni({}); return block("blwh", b.b);
@@ -62,22 +62,26 @@ QString write(const RawImage &im, const Edit &e, const QString &path, const Prep
     auto put = [](float v) { return uint16_t(std::clamp(v, 0.f, 1.f) * 65535 + .5f); };
     std::vector<Out> out(1); out[0].w = w; out[0].h = h; for (int c = 0; c < 3; c++) out[0].make.push_back({c, [&, c] { return pack(w, h, [&, c](int y, uint16_t *r) { auto *s = reinterpret_cast<const uint16_t *>(base.constScanLine(y)) + c; for (int x = 0; x < w; x++) r[x] = s[x * 4]; }); }});
     std::vector<QImage> raster; raster.reserve(e.layers.size());
-    auto info = [&](Out &o, const QString &name, int mode, double op, bool on, bool adjust, const MaskPtr &mask, const QByteArray &extra) {
+    auto info = [&](Out &o, const QString &name, int mode, double op, bool on, bool adjust, bool clip, const MaskPtr &mask, const QByteArray &extra) {
         if (adjust) for (int c = -1; c < 3; c++) o.make.push_back({c, [] { return QByteArray(2, '\0'); }});
         if (mask) o.make.push_back({-2, [&, mask] { return pack(w, h, [&, t = std::vector<float>(w)](int y, uint16_t *r) mutable { mask->row(y, w, h, t.data()); for (int x = 0; x < w; x++) r[x] = put(t[x]); }); }});
-        Bytes r; r.raw("8BIM").raw(MODES[mode]); r << quint8(std::lround(op * 2.55)) << quint8(0) << quint8(8 | (on ? 0 : 2) | (adjust ? 16 : 0)) << quint8(0); o.record = r.b;
+        Bytes r; r.raw("8BIM").raw(MODES[mode]); r << quint8(std::lround(op * 2.55)) << quint8(clip) << quint8(8 | (on ? 0 : 2) | (adjust ? 16 : 0)) << quint8(0); o.record = r.b;
         Bytes x; if (mask) x << quint32(20) << qint32(0) << qint32(0) << qint32(h) << qint32(w) << quint8(mask->base ? 255 : 0) << quint8(0) << quint16(0); else x << quint32(0); x << quint32(0);
         QByteArray n = name.toLatin1().left(200); n.prepend(char(n.size())); while (n.size() & 3) n.append('\0'); x.raw(n); Bytes u; u << quint32(name.size()); for (QChar c : name) u << quint16(c.unicode()); o.extra = x.b + block("luni", u.b) + extra;
     };
-    info(out[0], QStringLiteral("Zdjęcie"), 0, 100, true, false, nullptr, {});
-    for (size_t i = 0; i < e.layers.size() && i < size_t(LayerStack::MAX); i++) { const Layer &l = e.layers[i]; Out o; QByteArray x;
+    info(out[0], QStringLiteral("Zdjęcie"), 0, 100, true, false, false, nullptr, {});
+    for (size_t i = 0; i < e.layers.size() && i < size_t(LayerStack::MAX); i++) { const Layer &l = e.layers[i]; Out o; QByteArray x; const bool clip = Layer::clipped(e.layers, int(i)); if (l.type == Layer::Image && !l.pic) continue;
         const bool sharp = l.type == Layer::Curves && std::any_of(l.curve.begin(), l.curve.end(), [](auto &c) { return splineError(c) > 3 / 255.f; });
-        if (sharp || (l.type == Layer::BlackWhite && l.v[7] > 0)) { // zabarwienie i bardzo ostre krzywe Photoshop liczy inaczej: gotowy obraz warstwy
-            Layer q = l; q.on = true; q.op = 100; q.mode = 0; q.mask.reset(); const auto below = LayerStack::build({e.layers.begin(), e.layers.begin() + i}), self = LayerStack::build({q}); raster.emplace_back(w, h, QImage::Format_RGBX64); QImage &g = raster.back(); if (g.isNull()) return QStringLiteral("Za mało pamięci"); uchar *bits = g.bits(); const auto bpl = g.bytesPerLine();
+        if (l.type == Layer::Image) { // gotowe piksele w układzie zdjęcia, z przezroczystością
+            Layer q = l; q.on = true; q.op = 100; q.mask.reset(); q.clip = false; const auto st = LayerStack::build({q}, im.full); raster.emplace_back(w, h, QImage::Format_RGBA64); QImage &g = raster.back(); if (g.isNull()) return QStringLiteral("Za mało pamięci"); uchar *bits = g.bits(); const auto bpl = g.bytesPerLine();
+            parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r; std::vector<float> al; for (int y = a; y < b; y++) { st.picture(0, y, w, h, r, al); auto *d = reinterpret_cast<uint16_t *>(bits + bpl * y); for (int k = 0; k < w; k++, d += 4) { d[0] = put(r[k].x); d[1] = put(r[k].y); d[2] = put(r[k].z); d[3] = put(al[k]); } } });
+            o.w = w; o.h = h; const QImage *gp = &g; for (int c = -1; c < 3; c++) o.make.push_back({c, [=] { return pack(w, h, [=](int y, uint16_t *r) { auto *s = reinterpret_cast<const uint16_t *>(gp->constScanLine(y)) + (c + 4) % 4; for (int k = 0; k < w; k++) r[k] = s[k * 4]; }); }});
+        } else if (sharp || (l.type == Layer::BlackWhite && l.v[7] > 0)) { // zabarwienie i bardzo ostre krzywe Photoshop liczy inaczej: gotowy obraz warstwy
+            Layer q = l; q.on = true; q.op = 100; q.mode = 0; q.mask.reset(); q.clip = false; std::vector<Layer> under(e.layers.begin(), e.layers.begin() + i); if (clip) { under.erase(under.begin(), under.begin() + Layer::clipRoot(e.layers, int(i))); auto &u = under[0]; u.on = true; u.op = 100; u.mode = 0; u.mask.reset(); } const auto below = LayerStack::build(under, im.full), self = LayerStack::build({q}, im.full); raster.emplace_back(w, h, QImage::Format_RGBX64); QImage &g = raster.back(); if (g.isNull()) return QStringLiteral("Za mało pamięci"); uchar *bits = g.bits(); const auto bpl = g.bytesPerLine();
             parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<float> t; for (int y = a; y < b; y++) { line(y, r.data()); below.apply(y, w, h, r.data(), t); self.apply(y, w, h, r.data(), t); auto *d = reinterpret_cast<uint16_t *>(bits + bpl * y); for (int k = 0; k < w; k++, d += 4) { d[0] = put(r[k].x); d[1] = put(r[k].y); d[2] = put(r[k].z); d[3] = 65535; } } });
             o.w = w; o.h = h; const QImage *gp = &g; for (int c = 0; c < 3; c++) o.make.push_back({c, [=] { return pack(w, h, [=](int y, uint16_t *r) { auto *s = reinterpret_cast<const uint16_t *>(gp->constScanLine(y)) + c; for (int k = 0; k < w; k++) r[k] = s[k * 4]; }); }});
         } else x = l.type == Layer::Curves ? curves(l) : l.type == Layer::Levels ? levels(l) : l.type == Layer::Selective ? selective(l) : l.type == Layer::Fill ? solid(l) : blackWhite(l);
-        info(o, l.name, l.mode, l.op, l.on, x.size() > 0, l.mask, x); out.push_back(std::move(o)); }
+        info(o, l.name, l.mode, l.op, l.on, x.size() > 0, clip, l.maskOnPhoto(im.full), x); out.push_back(std::move(o)); }
     std::vector<std::pair<Out *, size_t>> todo; for (auto &o : out) { o.data.resize(o.make.size()); for (size_t i = 0; i < o.make.size(); i++) todo.push_back({&o, i}); }
     { std::atomic<size_t> next{0}; std::vector<std::thread> t; for (int i = 0, n = std::clamp<int>(std::thread::hardware_concurrency(), 1, 4); i < n; i++) t.emplace_back([&] { for (size_t k; (k = next++) < todo.size();) todo[k].first->data[todo[k].second] = todo[k].first->make[todo[k].second].second(); }); for (auto &x : t) x.join(); }
     Bytes li; li << qint16(out.size()); qint64 body = 0; for (auto &o : out) { li << qint32(0) << qint32(0) << qint32(o.h) << qint32(o.w) << quint16(o.make.size()); for (size_t i = 0; i < o.make.size(); i++) { li << qint16(o.make[i].first) << quint32(o.data[i].size()); body += o.data[i].size(); } li.raw(o.record); li << quint32(o.extra.size()); li.raw(o.extra); }
@@ -90,7 +94,7 @@ QString write(const RawImage &im, const Edit &e, const QString &path, const Prep
     QFile f(path); if (!f.open(QIODevice::WriteOnly)) return QStringLiteral("Nie udało się zapisać pliku"); auto wr = [&](const QByteArray &b) { return f.write(b) == b.size(); };
     bool ok = wr(head.b); for (auto &o : out) for (auto &d : o.data) { ok = ok && wr(d); d.clear(); } ok = ok && wr(QByteArray(lrp - lr, '\0')) && wr(QByteArray(2, '\0')); raster.clear();
     // obraz złożony: dokładnie to, co pokazuje Lico; korzystają z niego programy, które nie czytają warstw
-    const LayerStack ls = LayerStack::build(e.layers); QByteArray plane(qsizetype(w) * h * 6, Qt::Uninitialized); if (!ok) return QStringLiteral("Nie udało się zapisać pliku"); auto *pl = reinterpret_cast<uchar *>(plane.data());
+    const LayerStack ls = LayerStack::build(e.layers, im.full); QByteArray plane(qsizetype(w) * h * 6, Qt::Uninitialized); if (!ok) return QStringLiteral("Nie udało się zapisać pliku"); auto *pl = reinterpret_cast<uchar *>(plane.data());
     parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<float> t; for (int y = a; y < b; y++) { line(y, r.data()); ls.apply(y, w, h, r.data(), t); for (int c = 0; c < 3; c++) { uchar *d = pl + (qsizetype(c) * h + y) * w * 2; for (int x = 0; x < w; x++) qToBigEndian(put((&r[x].x)[c]), d + x * 2); } } });
     ok = wr(plane) && f.flush(); f.close(); return ok ? QString() : QStringLiteral("Nie udało się zapisać pliku");
 }

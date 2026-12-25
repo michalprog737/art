@@ -25,7 +25,7 @@ Popup { // bez przyciemnienia, żeby widzieć zmianę na zdjęciu
                 IconBtn { objectName: "presetDel" + d.index; anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter } visible: d.hovered; glyph: "del"; hint: "Usuń preset"; onClicked: p.batch.removePreset(d.index) } } }
         TextField { id: name; objectName: "presetName"; visible: p.saving; width: parent.width; height: 36; placeholderText: "Nazwa"; placeholderTextColor: "#8a8a8a"; maximumLength: 60; color: Theme.ink; font.pixelSize: 14; selectByMouse: true; leftPadding: 10; background: Rectangle { radius: 8; color: "#242424"; border.width: name.activeFocus ? 1 : 0; border.color: Theme.accent } onAccepted: if (go.enabled) go.clicked() }
         Column { visible: p.saving; width: parent.width
-            Repeater { model: [[1, "Balans bieli"], [2, "Ekspozycja"], [4, "Kontrast, światła i cienie"], [8, "Jaskrawość i nasycenie"], [16, "Warstwy dopasowań (bez masek)"], [32, "Parametry separacji"]]
+            Repeater { model: [[1, "Balans bieli"], [2, "Ekspozycja"], [4, "Kontrast, światła i cienie"], [8, "Jaskrawość i nasycenie"], [16, "Warstwy dopasowań (bez masek)"], [64, "Wstawiona grafika, np. logo"], [32, "Parametry separacji"]]
                 Check { required property var modelData; objectName: "presetG" + modelData[0]; width: 284; text: modelData[1]; checked: p.groups & modelData[0]; onToggled: { p.groups ^= modelData[0]; checked = Qt.binding(() => !!(p.groups & modelData[0])) } } } }
         Row { visible: p.saving; anchors.right: parent.right; topPadding: 6; spacing: 8
             Btn { text: "Anuluj"; onClicked: p.saving = false }

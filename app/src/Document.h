@@ -2,6 +2,7 @@
 #include "Output.h"
 #include "Pack.h"
 #include <QAbstractListModel>
+#include <QColor>
 #include <QObject>
 #include <QThreadPool>
 #include <QTimer>
@@ -13,11 +14,11 @@ class LayerModel : public QAbstractListModel { // od góry do dołu, jak na liś
     Q_OBJECT
     QML_ANONYMOUS
 public:
-    enum Role { Id = Qt::UserRole + 1, Name, Type, On, Opacity, MaskThumb };
+    enum Role { Id = Qt::UserRole + 1, Name, Type, On, Opacity, MaskThumb, PicThumb, Clipped };
     explicit LayerModel(Document *d);
     int rowCount(const QModelIndex &p = {}) const override;
     QVariant data(const QModelIndex &i, int role) const override;
-    QHash<int, QByteArray> roleNames() const override { return {{Id, "layerId"}, {Name, "name"}, {Type, "type"}, {On, "on"}, {Opacity, "op"}, {MaskThumb, "maskThumb"}}; }
+    QHash<int, QByteArray> roleNames() const override { return {{Id, "layerId"}, {Name, "name"}, {Type, "type"}, {On, "on"}, {Opacity, "op"}, {MaskThumb, "maskThumb"}, {PicThumb, "picThumb"}, {Clipped, "clipped"}}; }
 private:
     friend class Document; Document *d;
     mutable QHash<QString, QString> m_thumbs; // uid maski -> obrazek
@@ -41,6 +42,11 @@ class Document : public QObject {
     Q_PROPERTY(int layerMode READ layerMode NOTIFY paramsChanged)
     Q_PROPERTY(QString layerName READ layerName NOTIFY paramsChanged)
     Q_PROPERTY(bool hasMask READ hasMask NOTIFY paramsChanged)
+    Q_PROPERTY(bool canClip READ canClip NOTIFY paramsChanged)       // pod warstwą jest grafika, do której można ją ograniczyć
+    Q_PROPERTY(bool clip READ clip WRITE setClip NOTIFY paramsChanged)
+    Q_PROPERTY(bool maskLinked READ maskLinked WRITE setMaskLinked NOTIFY paramsChanged)
+    Q_PROPERTY(QSizeF picSize READ picSize NOTIFY paramsChanged)     // wymiary grafiki na zdjęciu, w ułamkach dłuższego boku zdjęcia
+    Q_PROPERTY(QColor paintColor READ paintColor WRITE setPaintColor NOTIFY paintColorChanged)
     Q_PROPERTY(bool dbPainted READ dbPainted NOTIFY paramsChanged)
     Q_PROPERTY(bool retouchOn READ retouchOn WRITE setRetouchOn NOTIFY paramsChanged)
     Q_PROPERTY(bool retouchUsed READ retouchUsed NOTIFY paramsChanged)
@@ -102,6 +108,24 @@ public:
     Q_INVOKABLE QVariantList curve(int channel) const;
     Q_INVOKABLE void setCurve(int channel, const QVariantList &points);
     Q_INVOKABLE QVariantList curveLine(int channel, int samples) const;
+    // grafika: parametry warstwy "L.0".."L.6" (Layer::v)
+    bool canClip() const { const int i = indexOf(m_active); return i >= 0 && Layer::clipRoot(m_ed.layers, i) >= 0; }
+    bool clip() const { const int i = indexOf(m_active); return i >= 0 && Layer::clipped(m_ed.layers, i); }
+    void setClip(bool on);
+    bool maskLinked() const { auto *l = layer(); return l && l->linked(); }
+    void setMaskLinked(bool on);
+    QSizeF picSize() const;
+    QColor paintColor() const { return m_color; }
+    void setPaintColor(const QColor &c) { if (c == m_color || !c.isValid()) return; m_color = c; emit paintColorChanged(); }
+    void pickColor(QPointF uv);
+    Q_INVOKABLE static bool isPicture(const QUrl &u) { return u.isLocalFile() && Picture::canRead(u.toLocalFile()); }
+    Q_INVOKABLE static QStringList pictureFilters();
+    Q_INVOKABLE void insertPicture(const QUrl &u);
+    Q_INVOKABLE void pastePicture();
+    Q_INVOKABLE void addBlank(); // przezroczysta warstwa do malowania, wielkości zdjęcia
+    Q_INVOKABLE void place(double x, double y, double size, double angle); // bez wpisu do historii: commit() po puszczeniu
+    Q_INVOKABLE void fitPicture(bool cover);
+    Q_INVOKABLE void flipPicture(bool vertical);
     Q_INVOKABLE void fillMask(bool white);
     Q_INVOKABLE void invertMask();
     Q_INVOKABLE QUrl exportName(const QString &ext) const;
@@ -126,17 +150,18 @@ public:
     void pickSource(QPointF uv);
     Q_INVOKABLE void clearSource();
     Q_INVOKABLE void askSource();
-    // cel: -1 maska warstwy, 0..2 makro (rozjaśnianie, przyciemnianie, gumka), 3..5 mikro, 10..14 retusz (korekta, klon, ton, faktura, gumka); promień w pikselach zdjęcia
+    // cel: -1 maska warstwy, 0..2 makro (rozjaśnianie, przyciemnianie, gumka), 3..5 mikro, 10..14 retusz (korekta, klon, ton, faktura, gumka), 20 malowanie grafiki, 21 zmazywanie; promień w pikselach zdjęcia
     bool beginStroke(QPointF uv, BrushSet b, double pressure = 1, int target = -1);
     void strokeTo(QPointF uv, double pressure = 1);
     void endStroke();
-    bool stroking() const { return !m_strokes.empty() || m_live; }
+    bool stroking() const { return !m_strokes.empty() || m_live || m_paint; }
     bool settled() const { return !m_fsBusy && !m_pc.stale; } // podgląd nie czeka już na mapę tonu liczoną w tle
     void applyPack(const Pack &p, const QString &label); // preset na otwartym zdjęciu, z wpisem w historii
     void reloadEdit(const QString &label);               // ustawienia na dysku zmieniła synchronizacja
     void flush() { m_io.waitForDone(); } // czeka na zapis ustawień
 signals:
-    void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged(); void activeChanged(); void historyChanged(); void sourceChanged();
+    void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged(); void activeChanged(); void historyChanged(); void sourceChanged(); void paintColorChanged();
+    void pictureAdded(); // nowa warstwa z grafiką: można ją ustawić
     void saved(const QString &path); // zmieniły się ustawienia lub miniatura
     void message(const QString &text);
 private:
@@ -144,6 +169,8 @@ private:
     struct Step { Edit e; QString label; };
     MaskPtr *maskAt(int t) { if (t == 12) return &m_ed.rt.tone; if (t >= 0) return &m_ed.db.mask[t]; auto *l = layer(); return l ? &l->mask : nullptr; }
     std::pair<Layer::Curve *, bool> curveSlot(int c); // krzywa i czy należy do warstwy
+    void readPicture(std::function<QByteArray()> bytes, const QString &name); bool addPicture(PicturePtr p, const QString &name); bool roomForLayer(); QString freeName(const QString &base) const;
+    QColor m_color{QStringLiteral("#e8b9a0")}; std::unique_ptr<PicStroke> m_paint;
     void rebuild(); void startFs(); void applySpot(); void beginSpot(Spot::Type t, QPointF uv, const BrushSet &b, double pressure);
     Layer *layer() { const int i = indexOf(m_active); return i < 0 ? nullptr : &m_ed.layers[i]; }
     const Layer *layer() const { return const_cast<Document *>(this)->layer(); }

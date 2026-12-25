@@ -9,6 +9,7 @@ constexpr int LUT3D = 65;
 std::vector<uint16_t> displayLut(const QByteArray &monitorIcc); // LUT3D^3 RGBA half; wartości spoza 0..1 obcina dopiero shader, po interpolacji
 struct Options { QString path; int longSide = 0; Space space = SRGB; int quality = 95; bool camera = true; }; // camera: dołącz dane aparatu (EXIF)
 QImage render(const RawImage &im, const Edit &e, int maxSide = 0, const Prepared *prep = nullptr); // RGBX64, przestrzeń robocza
+QImage toWork(QImage any); // dowolny obraz -> RGBA64 w przestrzeni roboczej, z zachowaniem krycia
 QImage toSrgb(QImage work);                                         // RGB888 na ekran i do miniatur
 QString save(const RawImage &im, const Edit &e, const Options &o, const Prepared *prep = nullptr);  // pusty = sukces; format wg rozszerzenia
 struct Display { // jak pokazać przestrzeń roboczą na monitorze

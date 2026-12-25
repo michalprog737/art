@@ -2,8 +2,11 @@
 #include "Sidecar.h"
 #include "Thumbs.h"
 #include <QBuffer>
+#include <QClipboard>
 #include <QColor>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QPointer>
 #include <QUuid>
 // ——— lista warstw ———
@@ -13,6 +16,8 @@ QVariant LayerModel::data(const QModelIndex &i, int role) const {
     const int k = i.isValid() ? d->fromRow(i.row()) : -1; if (k < 0) return {}; const Layer &l = d->m_ed.layers[k];
     switch (role) { case Id: return l.id; case Name: return l.name; case Type: return int(l.type); case On: return l.on; case Opacity: return l.op;
     case MaskThumb: { if (!l.mask) return QString(); if (m_thumbs.size() > 200) m_thumbs.clear(); QString &u = m_thumbs[l.mask->uid]; if (u.isEmpty()) { QByteArray b; QBuffer f(&b); f.open(QIODevice::WriteOnly); l.mask->thumb(64).save(&f, "PNG"); u = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(b.toBase64()); } return u; } }
+    if (role == Clipped) return Layer::clipped(d->m_ed.layers, k);
+    if (role == PicThumb) { if (!l.pic) return QString(); QString &u = m_thumbs[l.pic->uid]; if (u.isEmpty()) { QByteArray b; QBuffer f(&b); f.open(QIODevice::WriteOnly); l.pic->thumb(56).save(&f, "PNG"); u = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(b.toBase64()); } return u; }
     return {};
 }
 // ——— dokument ———
@@ -35,10 +40,11 @@ void Document::open(const QUrl &url) {
     m_pool.start([=] {
         auto post = [&](auto fn) { if (self) QMetaObject::invokeMethod(self.data(), fn, Qt::QueuedConnection); };
         if (*want == gen) { QImage im = RawLoader::embeddedPreview(path); post([=] { if (self->m_gen == gen && !self->m_img && !im.isNull()) { self->m_preview = im; emit self->imageChanged(); } }); }
+        const auto pics = Picture::load(path); // dekodowanie grafiki poza wątkiem okna
         for (bool half : {true, false}) {
             if (*want != gen) break;
             QString err; RawPtr r = RawLoader::load(path, half, &err);
-            post([=] { if (self->m_gen == gen) self->loaded(r, err); });
+            post([=] { Q_UNUSED(pics); if (self->m_gen == gen) self->loaded(r, err); });
             if (!r) break;
         }
         post([=] { self->jobs(-1); });
@@ -48,7 +54,7 @@ void Document::loaded(RawPtr img, const QString &err) {
     if (!img) { emit message(QStringLiteral("Nie można otworzyć %1: %2").arg(m_name, err)); return; }
     const bool first = !m_img; endStroke(); m_img = img; m_pc = {}; m_pc.defer = true; m_preview = {};
     if (first) { m_def = Develop::defaults(img->color); Edit e = Sidecar::load(m_path).edit(m_path, m_def); fitMasks(e, img->full);
-        setEdit(e); m_hist = {{m_ed, QStringLiteral("Otwarcie")}}; m_pos = 0; emit historyChanged(); }
+        setEdit(e); m_hist = {{m_ed, QStringLiteral("Otwarcie")}}; m_pos = 0; emit historyChanged(); if (std::any_of(m_ed.layers.begin(), m_ed.layers.end(), [](auto &l) { return l.type == Layer::Image && !l.pic; })) emit message(QStringLiteral("Brakuje grafiki: obok zdjęcia nie ma pliku %1").arg(QFileInfo(Picture::pathFor(m_name)).fileName())); }
     rebuild(); emit imageChanged(); changed();
 }
 // Podmienia cały stan i pilnuje, żeby lista i wybrana warstwa do niego pasowały.
@@ -97,7 +103,8 @@ bool Document::remember(const QString &label) {
     m_hist.resize(m_pos + 1); m_hist.push_back({m_ed, !label.isEmpty() ? label : m_label.isEmpty() ? QStringLiteral("Zmiana") : m_label}); m_label.clear(); if (m_hist.size() > 200) m_hist.erase(m_hist.begin());
     m_pos = int(m_hist.size()) - 1; emit paramsChanged(); emit historyChanged(); return true;
 }
-void Document::fitMasks(Edit &e, QSize full) { const QSize s = Mask::sizeFor(full); for (auto *m : e.masks()) if (QSize((*m)->w, (*m)->h) != s) *m = (*m)->resized(s); }
+void Document::fitMasks(Edit &e, QSize full) { const QSize s = Mask::sizeFor(full); for (auto &l : e.layers) if (l.mask && l.pic && l.linked() && QSize(l.mask->w, l.mask->h) != s) { const auto a = Layer::linkScale(*l.pic, s), b = Layer::linkScale(*l.pic, {l.mask->w, l.mask->h}); auto m = std::make_shared<Mask>(*l.mask->warped(s, QTransform::fromScale(b.x() / a.x(), b.y() / a.y()))); m->uid = l.mask->uid; l.mask = m; }
+    for (auto *m : e.masks()) if (QSize((*m)->w, (*m)->h) != s) *m = (*m)->resized(s); }
 void Document::applyPack(const Pack &p, const QString &label) {
     if (!m_img) return; endStroke(); Edit e = m_ed; if (!p.apply(e, Mask::sizeFor(m_img->full))) { emit message(QStringLiteral("Można dodać najwyżej %1 warstwy").arg(LayerStack::MAX)); return; }
     setEdit(e); changed(); commit(label);
@@ -106,9 +113,11 @@ void Document::reloadEdit(const QString &label) { if (!m_img) return; endStroke(
 void Document::reset() { if (!m_img) return; m_ed.dev = m_def; changed(); commit(QStringLiteral("Zerowanie wywołania")); }
 void Document::jump(int n) { if (stroking() || n < 0 || n >= int(m_hist.size()) || n == m_pos) return; m_pos = n; m_label.clear(); setEdit(m_hist[n].e); saveSidecar(); changed(); emit historyChanged(); }
 // ——— warstwy ———
+bool Document::roomForLayer() { if (int(m_ed.layers.size()) < LayerStack::MAX) return true; emit message(QStringLiteral("Można dodać najwyżej %1 warstwy").arg(LayerStack::MAX)); return false; }
+QString Document::freeName(const QString &b) const { QString s = b; for (int i = 2; std::any_of(m_ed.layers.begin(), m_ed.layers.end(), [&](auto &x) { return x.name == s; }); i++) s = b + u' ' + QString::number(i); return s; }
 void Document::addLayer(int type) {
-    if (!m_img || type < 0 || type >= Layer::typeNames().size()) return; if (int(m_ed.layers.size()) >= LayerStack::MAX) { emit message(QStringLiteral("Można dodać najwyżej %1 warstwy").arg(LayerStack::MAX)); return; }
-    Edit e = m_ed; Layer l = Layer::make(Layer::Type(type)); const QString b = l.name; auto used = [&](const QString &n) { return std::any_of(e.layers.begin(), e.layers.end(), [&](auto &x) { return x.name == n; }); }; for (int i = 2; used(l.name); i++) l.name = b + u' ' + QString::number(i);
+    if (!m_img || type < 0 || type >= Layer::Image || !roomForLayer()) return;
+    Edit e = m_ed; Layer l = Layer::make(Layer::Type(type)); l.name = freeName(l.name);
     if (l.type == Layer::Fill) l.mask = std::make_shared<Mask>(Mask::sizeFor(m_img->full), 0); // kolor nakłada się pędzlem
     const int at = indexOf(m_active); e.layers.insert(at < 0 ? e.layers.end() : e.layers.begin() + at + 1, l); m_active = l.id; setEdit(e); emit activeChanged(); changed(); commit(QStringLiteral("Nowa warstwa: ") + l.name);
 }
@@ -123,6 +132,39 @@ void Document::renameLayer(int r, const QString &n) { const int i = fromRow(r); 
 void Document::setLayerMode(int m) { auto *l = layer(); if (!l || m < 0 || m >= Layer::modeNames().size() || l->mode == m) return; l->mode = m; changed(); commit(QStringLiteral("Tryb: ") + Layer::modeNames()[m]); }
 void Document::setLayerColor(const QColor &c) { auto *l = layer(); if (!l || l->type != Layer::Fill) return; l->v[0] = c.redF(); l->v[1] = c.greenF(); l->v[2] = c.blueF(); changed(); commit(QStringLiteral("Kolor: ") + l->name); }
 QColor Document::layerColor() const { auto *l = layer(); return l && l->type == Layer::Fill ? QColor::fromRgbF(float(l->v[0]), float(l->v[1]), float(l->v[2])) : QColor(); }
+// ——— grafika ———
+QStringList Document::pictureFilters() { QStringList p; for (auto &s : Picture::suffixes()) p << QStringLiteral("*.") + s; return {QStringLiteral("Obrazy (") + p.join(u' ') + u')', QStringLiteral("Wszystkie pliki (*)")}; }
+bool Document::addPicture(PicturePtr p, const QString &name) {
+    if (!m_img || !p || stroking() || !roomForLayer()) return false; const double L = std::max(m_img->full.width(), m_img->full.height()), k = std::min({1., double(m_img->full.width()) / p->w, double(m_img->full.height()) / p->h}); // w skali 1:1, a większa od zdjęcia dopasowana do niego
+    Edit e = m_ed; Layer l = Layer::make(Layer::Image); l.name = freeName(name); l.pic = p; l.v[2] = std::max(p->w, p->h) * k / L * 100; int at = indexOf(m_active); while (at >= 0 && at + 1 < int(e.layers.size()) && Layer::clipped(e.layers, at + 1)) at++; // nie rozdzielamy grafiki od jej dopasowań
+    e.layers.insert(at < 0 ? e.layers.end() : e.layers.begin() + at + 1, l); m_active = l.id; setEdit(e); emit activeChanged(); changed(); commit(QStringLiteral("Nowa warstwa: ") + l.name); emit pictureAdded(); return true;
+}
+void Document::readPicture(std::function<QByteArray()> bytes, const QString &name) {
+    if (!m_img || !roomForLayer()) return; endStroke(); const int gen = m_gen; QPointer<Document> self(this); jobs(1);
+    m_fsPool.start([=] { QString err; PicturePtr p; const QByteArray b = bytes(); if (b.size() > 300 << 20) err = QStringLiteral("plik jest za duży"); else p = Picture::decode(b, &err); if (self) QMetaObject::invokeMethod(self.data(), [=] { self->jobs(-1); if (self->m_gen != gen) return; if (!p) emit self->message(QStringLiteral("Nie można wstawić „%1”: %2").arg(name, err)); else self->addPicture(p, name); }, Qt::QueuedConnection); });
+}
+void Document::insertPicture(const QUrl &u) { if (!m_img) { emit message(QStringLiteral("Najpierw otwórz zdjęcie, na którym ma się znaleźć grafika")); return; } const QString f = u.toLocalFile(); readPicture([f] { QFile q(f); return q.open(QIODevice::ReadOnly) ? q.readAll() : QByteArray(); }, QFileInfo(f).completeBaseName().left(80)); }
+void Document::pastePicture() {
+    const auto *m = QGuiApplication::clipboard()->mimeData(); if (!m_img || !m) return; if (m->hasUrls()) for (auto &u : m->urls()) if (isPicture(u)) { insertPicture(u); return; }
+    for (auto &f : m->formats()) if (f == u"image/png" || f.contains(u"\"PNG\"")) if (const QByteArray b = m->data(f); b.startsWith("\x89PNG")) { readPicture([b] { return b; }, QStringLiteral("Wklejona grafika")); return; } // przezroczystość przechodzi tylko tędy
+    const QImage im = m->hasImage() ? qvariant_cast<QImage>(m->imageData()) : QImage(); if (im.isNull()) { emit message(QStringLiteral("W schowku nie ma obrazu")); return; }
+    readPicture([im] { QByteArray b; QBuffer q(&b); q.open(QIODevice::WriteOnly); im.save(&q, "PNG", 80); return b; }, QStringLiteral("Wklejona grafika"));
+}
+void Document::addBlank() { if (m_img) addPicture(std::make_shared<Picture>(Mask::sizeFor(m_img->full)), QStringLiteral("Malowanie")); }
+void Document::place(double x, double y, double size, double a) {
+    auto *l = layer(); if (!l || l->type != Layer::Image || !std::isfinite(x + y + size + a)) return; a = std::remainder(a, 360.); const double v[] = {x, y, size, a}; bool any = false; for (int i = 0; i < 4; i++) { const auto r = Layer::range(Layer::Image, i); const double n = std::clamp(v[i], r.first, r.second); any |= n != l->v[i]; l->v[i] = n; }
+    if (any) { m_label = QStringLiteral("Ustawienie: ") + l->name; changed(); }
+}
+void Document::fitPicture(bool cover) {
+    auto *l = layer(); if (!m_img || !l || !l->pic) return; const double W = m_img->full.width(), H = m_img->full.height(), a = W / l->pic->w, b = H / l->pic->h, k = cover ? std::max(a, b) : std::min(a, b); place(.5, .5, std::max(l->pic->w, l->pic->h) * k / std::max(W, H) * 100, 0); commit();
+}
+void Document::flipPicture(bool vert) { auto *l = layer(); if (!l || l->type != Layer::Image) return; auto &v = l->v[vert ? 5 : 4]; v = v > .5 ? 0 : 1; changed(); commit(vert ? QStringLiteral("Odbicie w pionie") : QStringLiteral("Odbicie w poziomie")); }
+QSizeF Document::picSize() const { auto *l = layer(); if (!l || !l->pic) return {}; const double k = l->v[2] / 100 / std::max(l->pic->w, l->pic->h); return {l->pic->w * k, l->pic->h * k}; }
+void Document::setClip(bool on) { auto *l = layer(); if (!l || stroking() || clip() == on || (on && !canClip())) return; l->clip = on; emit m_layers->dataChanged(m_layers->index(0), m_layers->index(m_layers->rowCount() - 1)); changed(); commit(on ? QStringLiteral("Tylko na grafikę: ") + l->name : QStringLiteral("Na całe zdjęcie: ") + l->name); }
+void Document::setMaskLinked(bool on) { auto *l = layer(); if (!m_img || !l || stroking() || l->type != Layer::Image || l->linked() == on) return; l->setLinked(on, m_img->full); touchLayer(); changed(); commit(on ? QStringLiteral("Maska związana z grafiką") : QStringLiteral("Maska związana ze zdjęciem")); }
+void Document::pickColor(QPointF uv) {
+    if (!m_img || uv.x() < 0 || uv.y() < 0 || uv.x() >= 1 || uv.y() >= 1) return; const QImage a = Output::render(*m_img, m_ed, 1600, &m_prep); const int x = int(uv.x() * a.width()), y = int(uv.y() * a.height()); setPaintColor(Output::toSrgb(a.copy(x, y, 1, 1)).pixelColor(0, 0));
+}
 std::pair<Layer::Curve *, bool> Document::curveSlot(int c) { if (c >= 10 && c < 14) return {&m_ed.db.curve[c - 10], false}; auto *l = layer(); return {l && l->type == Layer::Curves && c >= 0 && c < 4 ? &l->curve[c] : nullptr, true}; }
 QVariantList Document::curve(int c) const { QVariantList o; if (auto *k = const_cast<Document *>(this)->curveSlot(c).first) for (auto &p : *k) o << p; return o; }
 void Document::setCurve(int c, const QVariantList &pts) {
@@ -158,9 +200,14 @@ void Document::setMask(MaskPtr m, const QString &label) { auto *l = layer(); if 
 void Document::fillMask(bool white) { if (!layer() || !m_img || stroking()) return; setMask(white ? nullptr : std::make_shared<Mask>(Mask::sizeFor(m_img->full), 0), white ? QStringLiteral("Biała maska") : QStringLiteral("Czarna maska")); }
 void Document::invertMask() { auto *l = layer(); if (!l || !m_img || stroking()) return; setMask(l->mask ? l->mask->inverted() : std::make_shared<Mask>(Mask::sizeFor(m_img->full), 0), QStringLiteral("Odwrócenie maski")); }
 bool Document::beginStroke(QPointF uv, BrushSet b, double pr, int target) {
+    if (target == 20 || target == 21) {
+        auto *l = layer(); if (!m_img || stroking() || !l || !l->pic) return false; if (!l->on) { emit message(QStringLiteral("Warstwa „%1” jest wyłączona").arg(l->name)); return false; }
+        b.radius *= std::max(l->pic->w, l->pic->h) / (l->v[2] / 100 * std::max(m_img->full.width(), m_img->full.height())); m_strokeLabel = (target == 21 ? QStringLiteral("Zmazywanie: ") : QStringLiteral("Malowanie: ")) + l->name; m_paint = std::make_unique<PicStroke>(l->pic, b, workColor(m_color.redF(), m_color.greenF(), m_color.blueF()), target == 21); strokeTo(uv, pr); return true;
+    }
     if (!m_img || stroking() || target > 14 || (target > 5 && target < 10)) return false; std::vector<int> to; int spot = -1;
     if (target < 0) {
         auto *l = layer(); if (!l) { emit message(QStringLiteral("Najpierw dodaj warstwę, której maskę chcesz malować")); return false; } if (!l->on) { emit message(QStringLiteral("Warstwa „%1” jest wyłączona").arg(l->name)); return false; }
+        if (l->type == Layer::Image && !l->mask && !b.hide) { emit message(QStringLiteral("Grafika jest już cała odsłonięta. Wybierz „Zasłaniaj”, aby ukryć jej część")); return false; }
         to = {-1}; m_strokeLabel = QStringLiteral("Pędzel: ") + l->name;
     } else if (target >= 10) {
         static const QString L[] = {QStringLiteral("Korekta skóry"), QStringLiteral("Klonowanie"), QStringLiteral("Retusz tonu"), QStringLiteral("Retusz faktury"), QStringLiteral("Gumka: retusz")}; if (!m_ed.rt.on) { emit message(QStringLiteral("Retusz jest wyłączony")); return false; }
@@ -172,12 +219,13 @@ bool Document::beginStroke(QPointF uv, BrushSet b, double pr, int target) {
         if (to.empty()) return false; m_strokeLabel = (tool == 2 ? QStringLiteral("Gumka: ") : tool ? QStringLiteral("Burn: ") : QStringLiteral("Dodge: ")) + n;
     }
     for (int t : to) { MaskPtr *m = maskAt(t); // warstwa bez maski: odsłanianie zaczyna od czarnej, zasłanianie od białej, więc każde pociągnięcie od razu coś zmienia
-        MaskPtr k = *m ? *m : std::make_shared<Mask>(Mask::sizeFor(m_img->full), t < 0 && b.hide ? 65535 : 0); BrushSet c = b; c.radius *= double(k->w) / m_img->full.width(); m_strokes.push_back({t, std::make_unique<Stroke>(k, c)}); }
+        MaskPtr k = *m ? *m : std::make_shared<Mask>(Mask::sizeFor(m_img->full), t < 0 && b.hide ? 65535 : 0); BrushSet c = b; if (const Layer *l = layer(); t < 0 && l->linked() && l->pic) c.radius *= std::max(l->pic->w, l->pic->h) / (l->v[2] / 100 * std::max(m_img->full.width(), m_img->full.height())) * Layer::linkScale(*l->pic, {k->w, k->h}).x() * k->w; else c.radius *= double(k->w) / m_img->full.width(); m_strokes.push_back({t, std::make_unique<Stroke>(k, c)}); }
     strokeTo(uv, pr); return true;
 }
 void Document::strokeTo(QPointF uv, double pr) {
     if (m_live) { const std::array<double, 3> p{Spot::round1(uv.x() * m_img->full.width()), Spot::round1(uv.y() * m_img->full.height()), std::round(pr * 100) / 100}; auto &q = m_live->pts.back(); if (std::hypot(p[0] - q[0], p[1] - q[1]) >= std::max(1., m_live->radius * .05)) { m_live->pts.push_back(p); m_dirty = true; if (!m_st.isActive()) m_st.start(); } }
-    if (m_strokes.empty()) return; bool pre = false; for (auto &a : m_strokes) { MaskPtr *m = maskAt(a.target); if (!m) continue; const auto k = a.s->mask(); a.s->to({uv.x() * k->w, uv.y() * k->h}, pr); *m = a.s->mask(); pre |= a.target >= 0; }
+    if (m_paint) { if (auto *l = layer(); l && l->pic) { m_paint->to(l->toPicture(m_img->full).map(uv), pr); l->pic = m_paint->picture(); changed(); } return; }
+    if (m_strokes.empty()) return; bool pre = false; for (auto &a : m_strokes) { MaskPtr *m = maskAt(a.target); if (!m) continue; const auto k = a.s->mask(); QPointF q = uv; if (const Layer *l = layer(); a.target < 0 && l && l->linked() && l->pic) { const auto z = Layer::linkScale(*l->pic, {k->w, k->h}); q = l->toPicture(m_img->full).map(uv); q = {q.x() * z.x(), q.y() * z.y()}; } a.s->to({q.x() * k->w, q.y() * k->h}, pr); *m = a.s->mask(); pre |= a.target >= 0; }
     if (pre && m_live) { m_prep.tone = m_ed.rt.tone; } else if (pre) rebuild(); changed();
 }
 void Document::endStroke() {
@@ -185,15 +233,15 @@ void Document::endStroke() {
     if (m_live) { // po puszczeniu znamy cały kształt, więc źródło dobieramy jeszcze raz
         if (m_auto && m_live->pts.size() > 1) { Spot s = *m_live; if (Heal::findSource(*m_img, m_before.get(), s) && s.off != m_live->off) { m_live->off = s.off; m_dirty = true; } }
         if (m_dirty) applySpot(); m_pc.shots.push_back({m_ed.rt.spots, m_prep.rt}); m_live.reset(); m_before.reset(); emit sourceChanged(); rebuild(); changed(); }
-    m_strokes.clear(); touchLayer(); commit(m_strokeLabel);
+    m_strokes.clear(); m_paint.reset(); touchLayer(); commit(m_strokeLabel);
 }
-// Ustawienia leżą obok zdjęcia (DSC1.ARW.lico, maski w DSC1.ARW.lico-maski); oryginał otwieramy wyłącznie do odczytu.
+// Ustawienia leżą obok zdjęcia (DSC1.ARW.lico, maski w DSC1.ARW.lico-maski, grafika w DSC1.ARW.lico-grafika); oryginał otwieramy wyłącznie do odczytu.
 void Document::saveSidecar() {
     const int n = ++*m_save; auto cur = m_save; Edit e = m_ed; const Develop def = m_def; const QString p = m_path; QPointer<Document> self(this);
     m_io.start([=] {
         if (*cur != n) return; // czeka już nowszy zapis
-        std::vector<MaskPtr> m; for (auto *x : Edit(e).masks()) m.push_back(*x);
-        bool ok = !m.empty() ? Mask::save(p, m) : true, k = false; Sidecar::update(p, [&](Sidecar &s) { s.setEdit(e, def); }, &k); if (m.empty() && k) Mask::save(p, m); // plik masek usuwamy dopiero, gdy nic go nie używa
+        std::vector<MaskPtr> m; for (auto *x : Edit(e).masks()) m.push_back(*x); const auto g = e.pics();
+        bool ok = (m.empty() || Mask::save(p, m)) && (g.empty() || Picture::save(p, g)), k = false; Sidecar::update(p, [&](Sidecar &s) { s.setEdit(e, def); }, &k); if (m.empty() && k) Mask::save(p, m); if (g.empty() && k) Picture::save(p, g); // plik masek usuwamy dopiero, gdy nic go nie używa
         if (!(ok && k) && self) QMetaObject::invokeMethod(self.data(), [=] { emit self->message(QStringLiteral("Nie można zapisać ustawień obok zdjęcia")); }, Qt::QueuedConnection);
     });
     m_tt.start();

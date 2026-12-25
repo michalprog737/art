@@ -22,9 +22,9 @@ Popup {
         Seg { width: parent.width; prefix: "syncScope"; model: ["Na zaznaczone: " + p.picked.length, (p.photos.count < p.photos.total ? "Na widoczne: " : "Na cały folder: ") + p.all.length]; current: p.scope; onPicked: i => p.scope = i }
         Text { width: parent.width; visible: !p.targets.length; wrapMode: Text.WordWrap; topPadding: 6; text: "Zaznacz zdjęcia: Ctrl lub Shift + klik na pasku pod zdjęciem albo w karcie Przeglądaj."; color: Theme.dim; font.pixelSize: 13; lineHeight: 1.2 }
         Item { width: 1; height: 6 }
-        Repeater { model: [[1, "Balans bieli"], [2, "Ekspozycja"], [4, "Kontrast, światła i cienie"], [8, "Jaskrawość i nasycenie"], [16, "Warstwy dopasowań"], [32, "Parametry separacji częstotliwości"]]
+        Repeater { model: [[1, "Balans bieli"], [2, "Ekspozycja"], [4, "Kontrast, światła i cienie"], [8, "Jaskrawość i nasycenie"], [16, "Warstwy dopasowań"], [64, "Wstawiona grafika, np. logo"], [32, "Parametry separacji częstotliwości"]]
             Check { required property var modelData; objectName: "syncG" + modelData[0]; width: 372; text: modelData[1]; checked: p.groups & modelData[0]; onToggled: { p.groups ^= modelData[0]; checked = Qt.binding(() => !!(p.groups & modelData[0])) } } }
-        Text { width: parent.width; wrapMode: Text.WordWrap; topPadding: 6; text: "Maski, retusz i dodge & burn zostają osobne dla każdego zdjęcia. Warstwa, której maska zakrywa większość zdjęcia, przejdzie z czarną maską: zamaluj miejsce, w którym ma działać."; color: Theme.dim; font.pixelSize: 13; lineHeight: 1.2 }
+        Text { width: parent.width; wrapMode: Text.WordWrap; topPadding: 6; text: "Maski, retusz i dodge & burn zostają osobne dla każdego zdjęcia; z grafiką przechodzi tylko maska, która się z nią przesuwa. Warstwa, której maska zakrywa większość zdjęcia, przejdzie z czarną maską: zamaluj miejsce, w którym ma działać."; color: Theme.dim; font.pixelSize: 13; lineHeight: 1.2 }
         Item { width: 1; height: 10 }
         Item { width: parent.width; height: 34
             Btn { objectName: "syncUndo"; x: -12; visible: p.batch.canUndo; text: "Cofnij ostatnią"; onClicked: { p.close(); p.batch.undoSync() } }

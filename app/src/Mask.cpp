@@ -3,6 +3,7 @@
 #include <QDataStream>
 #include <QFile>
 #include <QSaveFile>
+#include <QTransform>
 #include <QUuid>
 Mask::Mask(QSize s, uint16_t v) : w(s.width()), h(s.height()), cols((w + TS - 1) / TS), rows((h + TS - 1) / TS), base(v), t(size_t(cols) * rows) { newUid(); }
 void Mask::newUid() { uid = QUuid::createUuid().toString(QUuid::Id128).left(16); }
@@ -25,6 +26,16 @@ MaskPtr Mask::resized(QSize s) const {
     for (size_t i = 0; i < n.size(); i++) m->t[i] = n[i];
     m->uid = uid; return m;
 }
+float Mask::at(double u, double v) const {
+    const float fx = std::clamp(float(u * w) - .5f, 0.f, float(w - 1)), fy = std::clamp(float(v * h) - .5f, 0.f, float(h - 1)); const int x0 = int(fx), y0 = int(fy), x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1); const float tx = fx - x0, ty = fy - y0;
+    auto g = [&](int x, int y) { const Tile *q = t[size_t(y / TS) * cols + x / TS].get(); return float(q ? q->d[(y % TS) * TS + x % TS] : base); }; const float a = g(x0, y0) + (g(x1, y0) - g(x0, y0)) * tx, b = g(x0, y1) + (g(x1, y1) - g(x0, y1)) * tx; return (a + (b - a) * ty) / 65535.f;
+}
+MaskPtr Mask::warped(QSize s, const QTransform &m) const {
+    auto o = std::make_shared<Mask>(s, base); if (std::none_of(t.begin(), t.end(), [](auto &q) { return !!q; })) return o;
+    parallelRows(int(o->t.size()), [&](int a, int e) { for (int i = a; i < e; i++) { auto q = std::make_shared<Tile>(); bool any = false; const int ox = i % o->cols * TS, oy = i / o->cols * TS;
+        for (int y = 0; y < TS; y++) for (int x = 0; x < TS; x++) { const QPointF p = m.map(QPointF((ox + x + .5) / o->w, (oy + y + .5) / o->h)); uint16_t v = base; if (p.x() >= 0 && p.y() >= 0 && p.x() <= 1 && p.y() <= 1) v = uint16_t(at(p.x(), p.y()) * 65535 + .5f); q->d[y * TS + x] = v; any |= v != base; } if (any) o->t[i] = q; } });
+    return o;
+}
 double Mask::mean() const { constexpr int N = 128; float r[N]; double s = 0; for (int y = 0; y < N; y++) { row(y, N, N, r); for (float v : r) s += v; } return s / (N * N); }
 bool Mask::empty() const { for (auto &q : t) { if (!q) { if (base) return false; continue; } for (uint16_t v : q->d) if (v) return false; } return true; }
 QImage Mask::thumb(int side) const {
@@ -33,22 +44,22 @@ QImage Mask::thumb(int side) const {
     return o;
 }
 static constexpr quint32 MAGIC = 0x4c4d534b; // "LMSK"
+static void put(QDataStream &s, const Mask &m) { quint32 n = 0; for (auto &q : m.t) n += !!q; s << m.uid << qint32(m.w) << qint32(m.h) << quint16(m.base) << n;
+    for (size_t i = 0; i < m.t.size(); i++) if (auto &q = m.t[i]) { if (q->packed.isEmpty()) q->packed = qCompress(reinterpret_cast<const uchar *>(q->d), sizeof q->d, 1); s << quint32(i) << q->packed; } }
+static MaskPtr get(QDataStream &s) { QString id; qint32 w, h; quint16 b; quint32 k; s >> id >> w >> h >> b >> k; if (s.status() != QDataStream::Ok || w < 1 || h < 1 || w > 8192 || h > 8192) return nullptr;
+    auto m = std::make_shared<Mask>(QSize(w, h), b); m->uid = id; if (k > m->t.size()) return nullptr;
+    while (k--) { quint32 i; QByteArray z; s >> i >> z; auto q = std::make_shared<Mask::Tile>(); const QByteArray d = qUncompress(z); if (s.status() != QDataStream::Ok || i >= m->t.size() || d.size() != int(sizeof q->d)) return nullptr; memcpy(q->d, d.constData(), sizeof q->d); q->packed = z; m->t[i] = q; } return m; }
+QByteArray Mask::pack() const { QByteArray b; QDataStream s(&b, QIODevice::WriteOnly); s.setVersion(QDataStream::Qt_6_5); put(s, *this); return b; }
+MaskPtr Mask::unpack(const QByteArray &b) { QDataStream s(b); s.setVersion(QDataStream::Qt_6_5); return get(s); }
 bool Mask::save(const QString &photo, const std::vector<MaskPtr> &ms) {
     const QString p = pathFor(photo); if (ms.empty()) { QFile f(p); return !f.exists() || f.remove(); }
     QSaveFile f(p); if (!f.open(QIODevice::WriteOnly)) return false;
-    QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); s << MAGIC << quint32(1) << quint32(ms.size());
-    for (auto &m : ms) { quint32 n = 0; for (auto &q : m->t) n += !!q; s << m->uid << qint32(m->w) << qint32(m->h) << quint16(m->base) << n;
-        for (size_t i = 0; i < m->t.size(); i++) if (auto &q = m->t[i]) { if (q->packed.isEmpty()) q->packed = qCompress(reinterpret_cast<const uchar *>(q->d), sizeof q->d, 1); s << quint32(i) << q->packed; } }
-    return s.status() == QDataStream::Ok && f.commit();
+    QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); s << MAGIC << quint32(1) << quint32(ms.size()); for (auto &m : ms) put(s, *m); return s.status() == QDataStream::Ok && f.commit();
 }
 QHash<QString, MaskPtr> Mask::load(const QString &photo) {
     QHash<QString, MaskPtr> o; QFile f(pathFor(photo)); if (!f.open(QIODevice::ReadOnly)) return o;
     QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); quint32 mg, v, n; s >> mg >> v >> n; if (mg != MAGIC || v != 1 || n > 256) return o;
-    while (n-- && s.status() == QDataStream::Ok) { QString id; qint32 w, h; quint16 b; quint32 k; s >> id >> w >> h >> b >> k; if (s.status() != QDataStream::Ok || w < 1 || h < 1 || w > 8192 || h > 8192) break;
-        auto m = std::make_shared<Mask>(QSize(w, h), b); m->uid = id; bool ok = k <= m->t.size();
-        while (ok && k--) { quint32 i; QByteArray z; s >> i >> z; auto q = std::make_shared<Tile>(); const QByteArray d = qUncompress(z); ok = s.status() == QDataStream::Ok && i < m->t.size() && d.size() == int(sizeof q->d); if (ok) { memcpy(q->d, d.constData(), sizeof q->d); q->packed = z; m->t[i] = q; } }
-        if (!ok) break; o[id] = m; }
-    return o;
+    while (n--) { const auto m = get(s); if (!m) break; o[m->uid] = m; } return o;
 }
 void DabPath::to(QPointF p, double pr, std::vector<Dab> &d) {
     auto add = [&](QPointF q, double z) { d.push_back({float(q.x()), float(q.y()), float(std::max(.5, m_b.radius * (m_b.pressSize ? std::clamp(z, .05, 1.) : 1))), float(std::clamp(m_b.flow * (m_b.pressFlow ? z : 1), 0., 1.))}); };

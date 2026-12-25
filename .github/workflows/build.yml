@@ -54,7 +54,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           python app/tests/make_dng.py test.dng
       - name: Testy
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           $env:QSG_RHI_PREFER_SOFTWARE_RENDERER = '1'
           # tylko pliki paczki, bez środowiska budowy
@@ -63,10 +63,10 @@ jobs:
           Add-Type -Name W -Namespace K -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint m);'
           [K.W]::SetErrorMode(3) | Out-Null
           $script:bad = 0
-          function Run($name, $exe, $argv) {
+          function Run($name, $exe, $argv, $limit = 60) {
             $t0 = Get-Date
             $p = Start-Process $exe -ArgumentList $argv -PassThru -RedirectStandardError "$name.err" -RedirectStandardOutput "$name.out"; $null = $p.Handle
-            if (-not $p.WaitForExit(60000)) { $p.Kill(); $r = 'przekroczony czas'; $script:bad = 1 } else { $r = 'kod 0x{0:X}' -f $p.ExitCode; if ($p.ExitCode) { $script:bad = 1 } }
+            if (-not $p.WaitForExit($limit * 1000)) { $p.Kill(); $r = 'przekroczony czas'; $script:bad = 1 } else { $r = 'kod 0x{0:X}' -f $p.ExitCode; if ($p.ExitCode) { $script:bad = 1 } }
             echo "== ${name}: $r, $([int]((Get-Date) - $t0).TotalSeconds) s"
             foreach ($f in "$name.txt", "$name.err", "$name.out") { if (Test-Path $f) { Get-Content $f -Encoding utf8 | Select-Object -First 60 } }
           }
@@ -75,7 +75,7 @@ jobs:
           $env:LICO_TEST_RAW = "$pwd\test.dng"; $env:LICO_SHOT = "$pwd\win"
           cp build\test_core.exe, build\test_ui.exe, C:\lico-env\Library\bin\Qt6Test.dll dist\Lico
           Run 'test_core' 'dist\Lico\test_core.exe' @('-o', 'test_core.txt,txt')
-          Run 'test_ui' 'dist\Lico\test_ui.exe' @('-o', 'test_ui.txt,txt')
+          Run 'test_ui' 'dist\Lico\test_ui.exe' @('-o', 'test_ui.txt,txt') 200
           rm dist\Lico\test_*.exe, dist\Lico\Qt6Test.dll
           if (-not (Test-Path win_export.jpg) -or -not (Test-Path win_okno.png)) { echo 'brak plików wynikowych'; $script:bad = 1 }
           exit $script:bad

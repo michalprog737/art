@@ -20,8 +20,8 @@ ApplicationWindow {
     function openRow(row) { lib.click(row, 0); go("develop") }
     readonly property bool painting: mode === "edit" || mode === "db" || mode === "retouch"
     // każdy poziom i maski warstw pamiętają własny pędzel; rozmiar jako część dłuższego boku zdjęcia
-    property var brushes: ({ edit: [400, 0.2, 1, 0.3], macro: [900, 0, 1, 0.02], micro: [70, 0.1, 1, 0.03], rt0: [60, 0.5, 1, 1], rt1: [120, 0.3, 1, 1], rt2: [260, 0.1, 1, 0.25], rt3: [120, 0.3, 1, 0.6], rt4: [120, 0.3, 1, 1] })
-    readonly property string brushKey: mode === "db" ? (dbPanel.level ? "micro" : "macro") : mode === "retouch" ? "rt" + rtPanel.tool : "edit"
+    property var brushes: ({ edit: [400, 0.2, 1, 0.3], paint: [80, 0.7, 1, 1], macro: [900, 0, 1, 0.02], micro: [70, 0.1, 1, 0.03], rt0: [60, 0.5, 1, 1], rt1: [120, 0.3, 1, 1], rt2: [260, 0.1, 1, 0.25], rt3: [120, 0.3, 1, 0.6], rt4: [120, 0.3, 1, 1] })
+    readonly property string brushKey: mode === "db" ? (dbPanel.level ? "micro" : "macro") : mode === "retouch" ? "rt" + rtPanel.tool : tools.pic && tools.picTool >= 20 ? "paint" : "edit"
     property string brushNow: "edit"
     onBrushKeyChanged: { brushes[brushNow] = [view.brushSize, view.brushHardness, view.brushOpacity, view.brushFlow]; const b = brushes[brushKey]; brushNow = brushKey; view.brushSize = b[0]; view.brushHardness = b[1]; view.brushOpacity = b[2]; view.brushFlow = b[3] }
     function brushSize(k) { view.brushSize = Math.max(5, Math.min(3000, view.brushSize * k)) }
@@ -39,7 +39,7 @@ ApplicationWindow {
         if (v[2] >= minimumWidth && v[3] >= minimumHeight && v[2] <= Screen.desktopAvailableWidth && v[3] <= Screen.desktopAvailableHeight) { width = v[2]; height = v[3]; const s = Qt.application.screens.find(q => v[0] + v[2] / 2 > q.virtualX && v[0] + v[2] / 2 < q.virtualX + q.width && v[1] >= q.virtualY && v[1] < q.virtualY + q.height - 80); if (s) { x = v[0]; y = v[1] } }
         if (v[4]) visibility = Window.Maximized
     }
-    Document { id: doc; onMessage: t => toast.show(t); onSaved: p => lib.refresh(p) }
+    Document { id: doc; onMessage: t => toast.show(t); onPictureAdded: { win.go("edit"); tools.painting = false; tools.placing = true; tools.picTool = -1; view.brushHide = true } onSaved: p => lib.refresh(p) }
     Batch { id: batch; document: doc; photos: lib; onMessage: (t, u) => toast.show(t, u) }
     PhotoModel { id: lib; onMessage: t => toast.show(t) }
     Component.onCompleted: { restoreSize(); browser.focusGrid() }
@@ -76,8 +76,10 @@ ApplicationWindow {
     DbKey { sequence: "M"; onActivated: dbPanel.level = 1 - dbPanel.level }
     DbKey { sequence: "V"; onActivated: view.helper = (view.helper + 1) % 3 }
     PaintKey { sequence: "B"; onActivated: tools.painting = true }
-    PaintKey { sequence: "H"; onActivated: tools.painting = false }
-    EditKey { sequence: "X"; onActivated: view.brushHide = !view.brushHide }
+    PaintKey { sequence: "H"; onActivated: { tools.painting = false; tools.placing = false } }
+    EditKey { sequence: "X"; onActivated: { if (view.target >= 20) tools.picTool = 41 - tools.picTool; else view.brushHide = !view.brushHide } }
+    EditKey { sequence: "V"; onActivated: if (doc.layerType === 5) { tools.painting = false; tools.placing = true } }
+    Shortcut { sequences: [StandardKey.Paste]; enabled: win.developing && doc.ready; onActivated: doc.pastePicture() }
     PaintKey { sequence: "["; onActivated: win.brushSize(1 / 1.15) }
     PaintKey { sequence: "]"; onActivated: win.brushSize(1.15) }
     PaintKey { sequence: "\\"; onActivated: view.maskView = view.maskView ? 0 : 1 }
@@ -119,7 +121,8 @@ ApplicationWindow {
     Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
         visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
-        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : -1; HoverHandler { id: vh } }
+        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : tools.pic && tools.painting ? tools.picTool : -1; HoverHandler { id: vh }
+            Keys.onPressed: e => { const d = placer.visible ? ({ [Qt.Key_Left]: [-1, 0], [Qt.Key_Right]: [1, 0], [Qt.Key_Up]: [0, -1], [Qt.Key_Down]: [0, 1] })[e.key] : null; if (!d) return; const k = e.modifiers & Qt.ShiftModifier ? 10 : 1; placer.nudge(d[0] * k, d[1] * k); e.accepted = true } }
         Rectangle { // obrys pędzla
             readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
             visible: view.brush && !view.panning && vh.hovered && doc.ready; parent: view; x: vh.point.position.x - d / 2; y: vh.point.position.y - d / 2; width: d; height: d; radius: d / 2; color: "transparent"; border.color: "#d0ffffff"
@@ -133,7 +136,8 @@ ApplicationWindow {
             x: (point ? img.x + doc.source.x * img.width : vh.point.position.x + doc.source.x * img.width) - d / 2; y: (point ? img.y + doc.source.y * img.height : vh.point.position.y + doc.source.y * img.height) - d / 2
             Rectangle { anchors.centerIn: parent; width: 9; height: 1; color: Theme.accent } Rectangle { anchors.centerIn: parent; width: 1; height: 9; color: Theme.accent }
         }
-        BrushBar { id: tools; objectName: "tools"; view: view; visible: win.painting && doc.ready && !win.clean; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; rtTool: win.mode === "retouch" ? rtPanel.tool : -1; onRtPicked: t => rtPanel.tool = t; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
+        Place { id: placer; objectName: "placer"; anchors.fill: view; doc: doc; view: view; visible: win.mode === "edit" && tools.pic && tools.placing && !tools.painting && doc.ready }
+        BrushBar { id: tools; pic: win.mode === "edit" && doc.layerType === 5; ink: doc.paintColor; onInkClicked: { inkDlg.selectedColor = doc.paintColor; inkDlg.open() } objectName: "tools"; view: view; visible: win.painting && doc.ready && !win.clean; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; rtTool: win.mode === "retouch" ? rtPanel.tool : -1; onRtPicked: t => rtPanel.tool = t; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
         Text { x: 14; y: 12; width: parent.width - 220; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 13; style: Text.Outline; styleColor: "#80000000" }
         Row {
             visible: doc.ready; anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 4 }
@@ -172,8 +176,10 @@ ApplicationWindow {
         DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc; onPresets: { presetPop.single = true; presetPop.open() } }
         RetouchPanel { id: rtPanel; objectName: "rtPanel"; visible: win.mode === "retouch"; height: parent.height; document: doc; view: view }
         DbPanel { id: dbPanel; objectName: "dbPanel"; visible: win.mode === "db"; height: parent.height; document: doc; view: view }
-        EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } } }
-    DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }
+        EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } onAskPicture: picDlg.open(); onBlankAdded: { tools.placing = false; tools.painting = true; tools.picTool = 20 } } }
+    DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (!d.hasUrls) return; const g = d.urls.filter(u => doc.isPicture(u)); if (win.developing && doc.ready && g.length) g.forEach(u => doc.insertPicture(u)); else win.openAny(d.urls[0]) } }
+    FileDialog { id: picDlg; title: "Wstaw grafikę"; fileMode: FileDialog.OpenFiles; nameFilters: doc.pictureFilters(); onAccepted: selectedFiles.forEach(u => doc.insertPicture(u)) }
+    ColorDialog { id: inkDlg; title: "Kolor pędzla"; onAccepted: doc.paintColor = selectedColor }
     FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }
     ExportPopup { id: exportPop; document: doc; batch: batch; photos: lib }
     HelpPopup { id: helpPop }

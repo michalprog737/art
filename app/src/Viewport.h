@@ -13,13 +13,14 @@ class Viewport : public QQuickRhiItem {
     Q_PROPERTY(double brushOpacity MEMBER m_op NOTIFY toolChanged)
     Q_PROPERTY(double brushFlow MEMBER m_flow NOTIFY toolChanged)
     Q_PROPERTY(bool brushHide MEMBER m_hide NOTIFY toolChanged)
-    Q_PROPERTY(int target MEMBER m_target NOTIFY toolChanged) // -1 maska warstwy, 0..2 makro, 3..5 mikro, 10..14 retusz
+    Q_PROPERTY(int target MEMBER m_target NOTIFY toolChanged) // -1 maska warstwy, 0..2 makro, 3..5 mikro, 10..14 retusz, 20 malowanie grafiki, 21 zmazywanie
     Q_PROPERTY(int fsView MEMBER m_fsView NOTIFY toolChanged) // 0 całość, 1 ton, 2 faktura
     Q_PROPERTY(int helper MEMBER m_helper NOTIFY toolChanged) // 0 kolor, 1 kontrast, 2 bryła
     Q_PROPERTY(bool pen READ pen NOTIFY toolChanged) // użyto już pióra
     Q_PROPERTY(bool pressFlow MEMBER m_pf NOTIFY toolChanged)
     Q_PROPERTY(bool pressSize MEMBER m_ps NOTIFY toolChanged)
     Q_PROPERTY(int maskView MEMBER m_maskView NOTIFY toolChanged) // 0 ukryta, 1 nakładka, 2 sama maska
+    Q_PROPERTY(bool space READ space NOTIFY toolChanged) // spacja chwilowo przesuwa zdjęcie
     Q_PROPERTY(bool panning READ panning NOTIFY toolChanged)
     Q_PROPERTY(int revision READ revision NOTIFY viewChanged)
     Q_PROPERTY(bool fitted READ fitted NOTIFY viewChanged)
@@ -30,9 +31,10 @@ public:
     double zoom() const { return m_zoom; }
     bool fitted() const { return m_fit; }
     bool pen() const { return m_penSeen; }
+    bool space() const { return m_space; }
     bool panning() const { return !m_brush || m_space; }
     QRectF imageRect() const; // w pikselach urządzenia
-    QSize fullSize() const;
+    Q_INVOKABLE QSize fullSize() const;
     Q_INVOKABLE QRectF photoRect() const { const QRectF r = imageRect(); const double k = dpr(); return {r.topLeft() / k, r.size() / k}; } // we współrzędnych elementu
     int revision() const { return m_rev; } // rośnie przy każdym ruchu widoku
     Q_INVOKABLE void fit();
