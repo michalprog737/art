@@ -26,6 +26,8 @@ Rectangle {
             Row { spacing: 6
                 Btn { objectName: "dbOn"; text: panel.on ? "Włączone" : "Wyłączone"; checked: panel.on; enabled: panel.document.ready; onClicked: panel.document.setDbOn(panel.level, !panel.on) }
                 Btn { objectName: "dbClear"; text: "Wyczyść poziom"; enabled: panel.document.revision >= 0 && (panel.document.dbHasMask(panel.level * 2) || panel.document.dbHasMask(panel.level * 2 + 1)); onClicked: panel.document.clearDb(panel.level) } }
+            Head { text: "Podgląd pomocniczy" }
+            Seg { width: 296; prefix: "helper"; model: ["Kolor", "Kontrast", "Bryła"]; current: panel.view.helper; onPicked: i => panel.view.helper = i }
             Head { text: "Siła" }
             P { key: "D." + (panel.level * 2); label: "Rozjaśnianie"; from: 0; to: 200 }
             P { key: "D." + (panel.level * 2 + 1); label: "Przyciemnianie"; from: 0; to: 200 }
@@ -35,8 +37,6 @@ Rectangle {
                 Text { height: 40; text: "Krzywa: " + (panel.shown ? "przyciemnianie" : "rozjaśnianie"); color: Theme.dim; font.pixelSize: 14; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
                 Btn { anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: "Zeruj"; onClicked: panel.document.resetDbCurve(panel.slot) } }
             CurveEditor { width: 296; doc: panel.document; channel: 10 + panel.slot }
-            Head { text: "Podgląd pomocniczy" }
-            Seg { width: 296; prefix: "helper"; model: ["Kolor", "Kontrast", "Bryła"]; current: panel.view.helper; onPicked: i => panel.view.helper = i }
             Head { text: "Maska: " + (panel.shown ? "przyciemnianie" : "rozjaśnianie") }
             Seg { width: 296; prefix: "dbMaskView"; model: ["Ukryta", "Nakładka", "Sama maska"]; current: panel.view.maskView; onPicked: i => panel.view.maskView = i }
         }
