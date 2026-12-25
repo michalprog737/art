@@ -4,6 +4,7 @@ import QtQuick.Layouts
 Rectangle {
     id: panel
     required property Document document
+    signal presets()
     width: 328; color: Theme.panel
     Histogram { x: 16; y: 14; doc: panel.document }
     Flickable {
@@ -13,7 +14,7 @@ Rectangle {
             id: col
             x: 16; width: 296
             component Head: Text { color: Theme.dim; font.pixelSize: 14; font.weight: Font.Medium; topPadding: 14; bottomPadding: 6 }
-            RowLayout { width: parent.width; Text { text: "Wywołanie"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.fillWidth: true } Btn { text: "Zeruj"; enabled: panel.document.ready; onClicked: panel.document.reset() } }
+            RowLayout { width: parent.width; Text { text: "Wywołanie"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.fillWidth: true } Btn { objectName: "presetsBtn"; text: "Presety"; onClicked: panel.presets() } Btn { text: "Zeruj"; enabled: panel.document.ready; onClicked: panel.document.reset() } }
             Head { text: "Balans bieli"; topPadding: 4 }
             Param { width: parent.width; doc: panel.document; key: "temp"; label: "Temperatura"; from: 2000; to: 12000; step: 10 }
             Param { width: parent.width; doc: panel.document; key: "tint"; label: "Tinta"; from: -150; to: 150 }

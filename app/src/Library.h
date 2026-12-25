@@ -47,7 +47,11 @@ public:
     Q_INVOKABLE void openUrl(const QUrl &url);           // folder albo plik (wtedy jego folder)
     Q_INVOKABLE void restore();                          // ostatnio używany folder
     Q_INVOKABLE void click(int row, int modifiers);      // Ctrl przełącza, Shift zaznacza zakres
+    Q_INVOKABLE void pick(int row, int modifiers);       // pasek pod zdjęciem: otwarte zdjęcie zostaje otwarte
     Q_INVOKABLE void selectAll();
+    Q_INVOKABLE QStringList selectedPaths() const;       // w kolejności na ekranie
+    Q_INVOKABLE QStringList visiblePaths() const;
+    Q_INVOKABLE QString currentPath() const { return m_current; }
     Q_INVOKABLE int step(int delta, bool extend = false);
     Q_INVOKABLE void rate(int stars);                    // całe zaznaczenie
     Q_INVOKABLE void rateRow(int row, int stars);

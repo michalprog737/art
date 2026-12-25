@@ -1,4 +1,6 @@
 #include "Output.h"
+#include "Pack.h"
+#include <QJsonDocument>
 #include "Sidecar.h"
 #include <QColorSpace>
 #include <QJsonArray>
@@ -138,6 +140,36 @@ private slots:
         RawImage r = skin(); paint(r, mole); RawImage h; h.width = W / 2; h.height = H / 2; h.full = r.full; h.color = r.color; h.px.resize(size_t(W / 2) * (H / 2) * 4); for (int y = 0; y < H / 2; y++) for (int x = 0; x < W / 2; x++) for (int c = 0; c < 4; c++) { float s = 0; for (int i = 0; i < 4; i++) s += val(r, nullptr, 2 * x + i % 2, 2 * y + i / 2, c) / 4; qfloat16 f(s); memcpy(&h.px[(size_t(y) * W / 2 + x) * 4 + c], &f, 2); } buildTone(h);
         Spot s = spot(Spot::Heal, 600, 400, 18); QVERIFY(Heal::findSource(r, nullptr, s)); const auto a = Heal::apply(r, nullptr, s), b = Heal::apply(h, nullptr, s); const double d = stat(r, a.get(), {592, 392, 16, 16}, 1).mean - stat(h, b.get(), {296, 196, 8, 8}, 1).mean; QVERIFY2(std::abs(d) < .03, qPrintable(QString::number(d))); }
     void badFile() { QTemporaryFile f; QVERIFY(f.open()); f.write("nie raw"); f.flush(); QString e; QVERIFY(!RawLoader::load(f.fileName(), false, &e)); QVERIFY(!e.isEmpty()); QVERIFY(!RawLoader::load(QStringLiteral("/brak/pliku.arw"), true, &e)); }
+    // ——— synchronizacja i presety ———
+    static MaskPtr dot(QSize z, double x, double y) { BrushSet b; b.radius = 40; b.flow = 1; b.pressFlow = false; Stroke k(std::make_shared<Mask>(z, 0), b); k.to({x, y}); return k.mask(); }
+    static Edit rich() { Edit e; e.dev.temp = 6100; e.dev.tint = 7; e.dev.exposure = .8; e.dev.contrast = 20; e.dev.saturation = -10; for (auto t : {Layer::Curves, Layer::BlackWhite, Layer::Levels, Layer::Fill}) e.layers.push_back(Layer::make(t)); e.layers[0].curve[0] = {{0, 0}, {.5, .6}, {1, 1}}; e.layers[1].mask = dot({800, 600}, 200, 200); e.layers[2].mask = dot({800, 600}, 200, 200)->inverted(); e.layers[3].mask = dot({800, 600}, 100, 100); e.rt.smooth = 1.5; return e; }
+    void packTakesOnlyChosenGroups() {
+        QTemporaryDir d; const QString p = d.filePath("a.arw"); Sidecar::update(p, [](Sidecar &s) { s.setRating(3); s.root["cudze"] = 5; s.setDevelop({{"shadows", 30}, {"exposure", -2}}); });
+        QCOMPARE(Pack::from(rich(), Pack::Exposure | Pack::Colour).save(p), Pack::Done); auto s = Sidecar::load(p); QCOMPARE(s.rating(), 3); QCOMPARE(s.root["cudze"].toInt(), 5); QCOMPARE(s.develop(), (QJsonObject{{"shadows", 30}, {"exposure", .8}, {"saturation", -10}})); QVERIFY(!s.root.contains("layers"));
+        Develop def; def.temp = 4000; Edit e = s.edit(p, def); QCOMPARE(e.dev.temp, 4000.); /* balans bieli dalej jak w aparacie */ QCOMPARE(Pack::from(rich(), Pack::Exposure).save(p), Pack::Same);
+        QCOMPARE(Pack::from(rich(), Pack::White | Pack::Separation).save(p), Pack::Done); e = Sidecar::load(p).edit(p, def); QCOMPARE(e.dev.temp, 6100.); QCOMPARE(e.rt.smooth, 1.5); QCOMPARE(e.dev.shadows, 30.); QVERIFY(!QFile::exists(Mask::pathFor(p)));
+        const QString q = d.filePath("b.arw"); QCOMPARE(Pack::from(Edit(), Pack::Exposure | Pack::Tone | Pack::Colour | Pack::Layers | Pack::Separation).save(q), Pack::Same); QVERIFY(!QFile::exists(Sidecar::pathFor(q))); // zera na czystym zdjęciu nie robią z niego edytowanego
+    }
+    void packKeepsPaintedMasks() {
+        QTemporaryDir d; const QString p = d.filePath("a.arw"); Edit own; Layer eyes = Layer::make(Layer::Curves), plain = Layer::make(Layer::Levels), make = Layer::make(Layer::Fill); eyes.name = "oczy"; eyes.mask = dot({800, 600}, 300, 300); own.layers = {eyes, plain, make}; own.db.mask[1] = dot({800, 600}, 50, 50);
+        QVERIFY(Mask::save(p, {eyes.mask, own.db.mask[1]})); Sidecar::update(p, [&](Sidecar &s) { s.setEdit(own, Develop()); });
+        const Edit src = rich(); QCOMPARE(Pack::from(src, Pack::Layers).save(p), Pack::Done); Edit e = Sidecar::load(p).edit(p, Develop()); QStringList n; for (auto &l : e.layers) n << l.id;
+        QCOMPARE(n, (QStringList{src.layers[0].id, src.layers[1].id, src.layers[2].id, eyes.id, make.id})); QVERIFY(!e.layers[0].mask); QVERIFY(e.layers[1].mask && e.layers[1].mask->empty()); QVERIFY(!e.layers[2].mask); QVERIFY(e.layers[3].mask && !e.layers[3].mask->empty()); QVERIFY(e.db.mask[1]); QCOMPARE(e.layers[0].curve[0].size(), size_t(3));
+        // domalowana maska przetrwa kolejną synchronizację, a parametry się zmienią
+        e.layers[1].mask = dot({1024, 1024}, 500, 500); std::vector<MaskPtr> m; for (auto *x : e.masks()) m.push_back(*x); QVERIFY(Mask::save(p, m)); Sidecar::update(p, [&](Sidecar &s) { s.setEdit(e, Develop()); }); Edit src2 = src; src2.layers[1].v[0] = 90; QCOMPARE(Pack::from(src2, Pack::Layers).save(p), Pack::Done); const Edit g = Sidecar::load(p).edit(p, Develop()); QCOMPARE(g.layers.size(), size_t(5)); QCOMPARE(g.layers[1].v[0], 90.); QCOMPARE(g.layers[1].mask->uid, e.layers[1].mask->uid);
+    }
+    void packUndo() {
+        QTemporaryDir d; const QString p = d.filePath("a.arw"), q = d.filePath("b.arw"); Edit own; Layer l = Layer::make(Layer::Curves); l.mask = dot({800, 600}, 300, 300); own.layers = {l}; own.dev.exposure = 1; QVERIFY(Mask::save(p, {l.mask})); Sidecar::update(p, [&](Sidecar &s) { s.setEdit(own, Develop()); }); const auto before = Sidecar::load(p).root;
+        const Pack k = Pack::from(rich(), Pack::Exposure | Pack::Layers); Pack::Backup a, b; QCOMPARE(k.save(p, &a), Pack::Done); QCOMPARE(k.save(q, &b), Pack::Done); QVERIFY(QFile::exists(Mask::pathFor(q)));
+        Sidecar::update(p, [](Sidecar &s) { s.setRating(5); }); QVERIFY(Pack::restore(a)); auto r = Sidecar::load(p); QCOMPARE(r.rating(), 5); r.setRating(0); QCOMPARE(r.root, before); QVERIFY(Mask::load(p).contains(l.mask->uid)); QVERIFY(Pack::restore(b)); QVERIFY(!QFile::exists(Sidecar::pathFor(q))); QVERIFY(!QFile::exists(Mask::pathFor(q)));
+        QCOMPARE(k.save(p, &a), Pack::Done); Sidecar::update(p, [](Sidecar &s) { auto o = s.develop(); o["contrast"] = 5; s.setDevelop(o); }); QVERIFY(!Pack::restore(a)); QCOMPARE(Sidecar::load(p).develop()["contrast"].toInt(), 5); // późniejsza praca jest ważniejsza
+    }
+    void packLimitAndJson() {
+        Edit many; for (int i = 0; i < LayerStack::MAX; i++) many.layers.push_back(Layer::make(Layer::Fill)); const Edit was = many; const Pack k = Pack::from(rich(), 63); QVERIFY(!k.apply(many, {100, 100})); QVERIFY(many == was);
+        const Pack r = Pack::fromJson(QJsonDocument::fromJson(QJsonDocument(k.json()).toJson()).object()); QCOMPARE(r.groups, 63); QCOMPARE(r.develop, k.develop); QVERIFY(r.layers == k.layers); QCOMPARE(r.smooth, 1.5); QVERIFY(r.layers[1].black && !r.layers[2].black);
+        const Pack bad = Pack::fromJson({{"groups", 63}, {"develop", QJsonObject{{"exposure", 900}, {"obce", 1}}}, {"separation", QJsonObject{{"smooth", -4}}}}); QCOMPARE(bad.develop["exposure"].toDouble(), 5.); QVERIFY(!bad.develop.contains("obce")); QCOMPARE(bad.smooth, .1);
+    }
+    void whiteBalanceWithoutDecoding() { for (const QString &f : QStringList{qEnvironmentVariable("LICO_TEST_RAW")} + qEnvironmentVariable("LICO_REAL_RAW").split(u';', Qt::SkipEmptyParts)) { bool ok = false; const auto c = RawLoader::color(f, &ok); QVERIFY(ok); const auto im = RawLoader::load(f, true); QVERIFY(im); QCOMPARE(c.temp, im->color.temp); QCOMPARE(c.tint, im->color.tint); } }
 };
 QTEST_MAIN(T)
 #include "test_core.moc"

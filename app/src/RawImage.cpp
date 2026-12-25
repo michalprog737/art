@@ -23,6 +23,12 @@ RawLoader::Meta RawLoader::meta(const QString &path) {
     auto r = std::make_unique<LibRaw>(); if (openRaw(*r, path)) return {};
     return {QString::fromUtf8(r->imgdata.idata.model), QDateTime::fromSecsSinceEpoch(r->imgdata.other.timestamp)};
 }
+static CameraColor colorOf(const LibRaw &r) {
+    CameraColor c; auto &C = r.imgdata.color; double s = 0; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s += std::abs(c.xyzToCam[i * 3 + j] = C.cam_xyz[i][j]);
+    if (s < 0.01) c.xyzToCam = {3.2404542, -1.5371385, -0.4985314, -0.9692660, 1.8760108, 0.0415560, 0.0556434, -0.2040259, 1.0572252};
+    const float *m = C.cam_mul[0] > 0 && C.cam_mul[1] > 0 && C.cam_mul[2] > 0 ? C.cam_mul : C.pre_mul; c.asShotMul = {m[0] / m[1], 1, m[2] / m[1]}; Color::estimateWhite(c); return c;
+}
+CameraColor RawLoader::color(const QString &path, bool *ok) { auto r = std::make_unique<LibRaw>(); const bool k = !openRaw(*r, path); if (ok) *ok = k; return k ? colorOf(*r) : CameraColor(); }
 QImage RawLoader::embeddedPreview(const QString &path) {
     auto r = std::make_unique<LibRaw>();
     if (openRaw(*r, path) || r->unpack_thumb()) return {};
@@ -35,7 +41,7 @@ QImage RawLoader::embeddedPreview(const QString &path) {
     return (f ? im.transformed(x) : im).convertToFormat(QImage::Format_RGBA8888);
 }
 RawPtr RawLoader::load(const QString &path, bool half, QString *error) {
-    auto r = std::make_unique<LibRaw>(); auto &P = r->imgdata.params; auto &C = r->imgdata.color; auto &I = r->imgdata.idata;
+    auto r = std::make_unique<LibRaw>(); auto &P = r->imgdata.params; auto &I = r->imgdata.idata;
     auto fail = [&](int e) -> RawPtr { if (error) *error = QString::fromUtf8(libraw_strerror(e)); return nullptr; };
     if (int e = openRaw(*r, path)) return fail(e);
     const auto &Z = r->imgdata.sizes; const QSize full = Z.flip & 4 ? QSize(Z.height, Z.width) : QSize(Z.width, Z.height);
@@ -45,11 +51,7 @@ RawPtr RawLoader::load(const QString &path, bool half, QString *error) {
     if (int e = r->unpack()) return fail(e);
     if (int e = r->dcraw_process()) return fail(e);
     auto out = std::make_shared<RawImage>(); out->half = half; out->full = full;
-    double s = 0; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s += std::abs(out->color.xyzToCam[i * 3 + j] = C.cam_xyz[i][j]);
-    if (s < 0.01) out->color.xyzToCam = {3.2404542, -1.5371385, -0.4985314, -0.9692660, 1.8760108, 0.0415560, 0.0556434, -0.2040259, 1.0572252};
-    const float *m = C.cam_mul[0] > 0 && C.cam_mul[1] > 0 && C.cam_mul[2] > 0 ? C.cam_mul : C.pre_mul;
-    out->color.asShotMul = {m[0] / m[1], 1, m[2] / m[1]};
-    Color::estimateWhite(out->color);
+    out->color = colorOf(*r);
     auto &O = r->imgdata.other; out->camera = QString::fromUtf8(I.model);
     QStringList inf; const char *lens = r->imgdata.lens.Lens; if (lens[0]) inf << QString::fromUtf8(lens);
     if (O.focal_len > 0) inf << QStringLiteral("%1 mm").arg(std::lround(O.focal_len));

@@ -69,6 +69,16 @@ void PhotoModel::click(int row, int mod) {
     else { for (auto &i : m_all) i.sel = false; t.sel = true; m_anchor = t.path; }
     m_current = t.path; emit dataChanged(index(0), index(rowsShown() - 1), {Selected}); emit selectionChanged();
 }
+void PhotoModel::pick(int row, int mod) {
+    if (row < 0 || row >= rowsShown()) return; Item &t = m_all[m_view[row]]; const int c = currentRow();
+    if ((mod & Qt::ShiftModifier) && c >= 0) { for (int r = 0; r < rowsShown(); r++) m_all[m_view[r]].sel = r >= std::min(c, row) && r <= std::max(c, row); }
+    else if ((mod & Qt::ControlModifier) && c >= 0) { if (row != c) t.sel = !t.sel; m_all[m_view[c]].sel = true; }
+    else if (t.sel && selected() > 1) m_current = m_anchor = t.path; // przejście między zaznaczonymi nie gubi zaznaczenia
+    else { click(row, 0); return; }
+    emit dataChanged(index(0), index(rowsShown() - 1), {Selected}); emit selectionChanged();
+}
+QStringList PhotoModel::selectedPaths() const { QStringList o; for (int i : m_view) if (m_all[i].sel) o << m_all[i].path; return o; }
+QStringList PhotoModel::visiblePaths() const { QStringList o; for (int i : m_view) o << m_all[i].path; return o; }
 void PhotoModel::selectAll() { if (!rowsShown()) return; for (int i : m_view) m_all[i].sel = true; emit dataChanged(index(0), index(rowsShown() - 1), {Selected}); emit selectionChanged(); }
 int PhotoModel::step(int d, bool extend) { if (!rowsShown()) return -1; const int c = currentRow(), r = c < 0 ? 0 : std::clamp(c + d, 0, rowsShown() - 1); click(r, extend ? Qt::ShiftModifier : 0); return r; }
 void PhotoModel::setRating(int a, int n) { Item &t = m_all[a]; bool ok; Sidecar::update(t.path, [n](Sidecar &s) { s.setRating(n); }, &ok); if (!ok) { emit message(QStringLiteral("Nie można zapisać oceny obok zdjęcia")); return; } t.rating = n; touch(a, {Rating}); }

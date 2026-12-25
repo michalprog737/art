@@ -19,11 +19,14 @@ MaskPtr Mask::inverted() const {
     return m;
 }
 MaskPtr Mask::resized(QSize s) const {
-    auto m = std::make_shared<Mask>(s, base); std::vector<std::shared_ptr<Tile>> n(m->t.size()); std::vector<float> r(s.width());
+    auto m = std::make_shared<Mask>(s, base); if (std::none_of(t.begin(), t.end(), [](auto &q) { return !!q; })) { m->uid = uid; return m; } // jednolita
+    std::vector<std::shared_ptr<Tile>> n(m->t.size()); std::vector<float> r(s.width());
     for (int y = 0; y < m->h; y++) { row(y, m->w, m->h, r.data()); for (int x = 0; x < m->w; x++) { auto &q = n[size_t(y / TS) * m->cols + x / TS]; if (!q) q = std::make_shared<Tile>(); q->d[(y % TS) * TS + x % TS] = uint16_t(r[x] * 65535 + .5f); } }
     for (size_t i = 0; i < n.size(); i++) m->t[i] = n[i];
     m->uid = uid; return m;
 }
+double Mask::mean() const { constexpr int N = 128; float r[N]; double s = 0; for (int y = 0; y < N; y++) { row(y, N, N, r); for (float v : r) s += v; } return s / (N * N); }
+bool Mask::empty() const { for (auto &q : t) { if (!q) { if (base) return false; continue; } for (uint16_t v : q->d) if (v) return false; } return true; }
 QImage Mask::thumb(int side) const {
     const QSize s = QSize(w, h).scaled(side, side, Qt::KeepAspectRatio).expandedTo({1, 1}); QImage o(s, QImage::Format_Grayscale8); std::vector<float> r(s.width());
     for (int y = 0; y < s.height(); y++) { row(y, s.width(), s.height(), r.data()); for (int x = 0; x < s.width(); x++) o.scanLine(y)[x] = uchar(r[x] * 255 + .5f); }

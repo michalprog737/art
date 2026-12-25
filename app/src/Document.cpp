@@ -47,7 +47,7 @@ void Document::open(const QUrl &url) {
 void Document::loaded(RawPtr img, const QString &err) {
     if (!img) { emit message(QStringLiteral("Nie można otworzyć %1: %2").arg(m_name, err)); return; }
     const bool first = !m_img; endStroke(); m_img = img; m_pc = {}; m_pc.defer = true; m_preview = {};
-    if (first) { m_def = Develop::defaults(img->color); Edit e = Sidecar::load(m_path).edit(m_path, m_def); const QSize s = Mask::sizeFor(img->full); for (auto *m : e.masks()) if (QSize((*m)->w, (*m)->h) != s) *m = (*m)->resized(s);
+    if (first) { m_def = Develop::defaults(img->color); Edit e = Sidecar::load(m_path).edit(m_path, m_def); fitMasks(e, img->full);
         setEdit(e); m_hist = {{m_ed, QStringLiteral("Otwarcie")}}; m_pos = 0; emit historyChanged(); }
     rebuild(); emit imageChanged(); changed();
 }
@@ -91,11 +91,18 @@ void Document::setParam(const QString &n, double v) {
     if (n.startsWith(u"D.")) { auto r = DodgeBurn::range(n); v = std::clamp(v, r.first, r.second); } else if (n.startsWith(u"R.")) { auto r = Retouch::range(n); v = std::clamp(v, r.first, r.second); } else if (n == u"L.op") v = std::clamp(v, 0., 100.); else if (n.startsWith(u"L.")) { auto r = Layer::range(layer()->type, QStringView(n).mid(2).toInt()); v = std::clamp(v, r.first, r.second); } else v = limitedParam(n, v);
     if (*f == v) return; *f = v; m_label = labelFor(n); if (n == u"L.op") m_label += u": " + layerName(); else if (m_label.isEmpty()) m_label = layerName(); if (n == u"L.op") touchLayer(); if (n.startsWith(u"D.") || n.startsWith(u"R.")) rebuild(); changed();
 }
-void Document::commit(const QString &label) {
-    if (!m_img || m_pos < 0 || m_hist[m_pos].e == m_ed) return;
+void Document::commit(const QString &label) { if (remember(label)) saveSidecar(); }
+bool Document::remember(const QString &label) {
+    if (!m_img || m_pos < 0 || m_hist[m_pos].e == m_ed) return false;
     m_hist.resize(m_pos + 1); m_hist.push_back({m_ed, !label.isEmpty() ? label : m_label.isEmpty() ? QStringLiteral("Zmiana") : m_label}); m_label.clear(); if (m_hist.size() > 200) m_hist.erase(m_hist.begin());
-    m_pos = int(m_hist.size()) - 1; saveSidecar(); emit paramsChanged(); emit historyChanged();
+    m_pos = int(m_hist.size()) - 1; emit paramsChanged(); emit historyChanged(); return true;
 }
+void Document::fitMasks(Edit &e, QSize full) { const QSize s = Mask::sizeFor(full); for (auto *m : e.masks()) if (QSize((*m)->w, (*m)->h) != s) *m = (*m)->resized(s); }
+void Document::applyPack(const Pack &p, const QString &label) {
+    if (!m_img) return; endStroke(); Edit e = m_ed; if (!p.apply(e, Mask::sizeFor(m_img->full))) { emit message(QStringLiteral("Można dodać najwyżej %1 warstwy").arg(LayerStack::MAX)); return; }
+    setEdit(e); changed(); commit(label);
+}
+void Document::reloadEdit(const QString &label) { if (!m_img) return; endStroke(); flush(); Edit e = Sidecar::load(m_path).edit(m_path, m_def); fitMasks(e, m_img->full); setEdit(e); changed(); remember(label); }
 void Document::reset() { if (!m_img) return; m_ed.dev = m_def; changed(); commit(QStringLiteral("Zerowanie wywołania")); }
 void Document::jump(int n) { if (stroking() || n < 0 || n >= int(m_hist.size()) || n == m_pos) return; m_pos = n; m_label.clear(); setEdit(m_hist[n].e); saveSidecar(); changed(); emit historyChanged(); }
 // ——— warstwy ———

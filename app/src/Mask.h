@@ -21,6 +21,8 @@ public:
     void row(int y, int W, int H, float *out) const; // wiersz maski rozciągniętej do W×H, próbkowanie jak na GPU
     std::shared_ptr<const Mask> inverted() const;
     std::shared_ptr<const Mask> resized(QSize s) const;
+    double mean() const;  // jaka część zdjęcia jest odsłonięta
+    bool empty() const;   // cała czarna
     QImage thumb(int side) const;
     void newUid();
     static QString pathFor(const QString &photo) { return photo + QStringLiteral(".lico-maski"); }

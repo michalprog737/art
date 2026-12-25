@@ -20,6 +20,7 @@ using RawPtr = std::shared_ptr<const RawImage>;
 namespace RawLoader {
 struct Meta { QString camera; QDateTime time; };
 Meta meta(const QString &path);                                      // bez dekodowania obrazu
+CameraColor color(const QString &path, bool *ok = nullptr);           // balans bieli z aparatu, też bez dekodowania
 QImage embeddedPreview(const QString &path);                         // milisekundy
 RawPtr load(const QString &path, bool half, QString *error = nullptr); // half: ćwierć pikseli, szybko
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "Output.h"
+#include "Pack.h"
 #include <QAbstractListModel>
 #include <QObject>
 #include <QThreadPool>
@@ -131,6 +132,8 @@ public:
     void endStroke();
     bool stroking() const { return !m_strokes.empty() || m_live; }
     bool settled() const { return !m_fsBusy && !m_pc.stale; } // podgląd nie czeka już na mapę tonu liczoną w tle
+    void applyPack(const Pack &p, const QString &label); // preset na otwartym zdjęciu, z wpisem w historii
+    void reloadEdit(const QString &label);               // ustawienia na dysku zmieniła synchronizacja
     void flush() { m_io.waitForDone(); } // czeka na zapis ustawień
 signals:
     void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged(); void activeChanged(); void historyChanged(); void sourceChanged();
@@ -146,7 +149,7 @@ private:
     const Layer *layer() const { return const_cast<Document *>(this)->layer(); }
     int indexOf(const QString &id) const { for (size_t i = 0; i < m_ed.layers.size(); i++) if (m_ed.layers[i].id == id) return int(i); return -1; }
     int fromRow(int r) const { const int n = int(m_ed.layers.size()); return r < 0 || r >= n ? -1 : n - 1 - r; }
-    double *slot(const QString &n); void touchLayer(); void changed(); void updateHistogram(); void jobs(int d); void saveSidecar(); void updateThumb();
+    double *slot(const QString &n); void touchLayer(); void changed(); void updateHistogram(); void jobs(int d); void saveSidecar(); void updateThumb(); bool remember(const QString &label); static void fitMasks(Edit &e, QSize full);
     void setEdit(const Edit &e); void setMask(MaskPtr m, const QString &label); void loaded(RawPtr img, const QString &err);
     QString m_path, m_name, m_active, m_label; RawPtr m_img; QImage m_preview; Edit m_ed; Develop m_def; std::vector<Step> m_hist; int m_pos = -1, m_rev = 0, m_jobs = 0, m_gen = 0;
     struct Active { int target; std::unique_ptr<Stroke> s; }; std::vector<Active> m_strokes; QString m_strokeLabel; Prepared m_prep; PrepCache m_pc; std::shared_ptr<Spot> m_live; RetouchedPtr m_before; bool m_auto = false, m_dirty = false, m_fsBusy = false; int m_srcMode = 0; QPointF m_src; QTimer m_st; LayerModel *m_layers;

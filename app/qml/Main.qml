@@ -27,14 +27,20 @@ ApplicationWindow {
     function brushSize(k) { view.brushSize = Math.max(5, Math.min(3000, view.brushSize * k)) }
     function step(d) { lib.step(d); if (developing) { load(lib.currentRow); strip.showCurrent() } else browser.showCurrent() }
     function openAny(url) { lib.openUrl(url); if (lib.currentRow >= 0) go("develop"); else go("browse") }
+    function askExport() { if (developing ? doc.ready : lib.selected > 0) exportPop.start(developing) }
+    function askSync() { if (lib.currentRow >= 0 && lib.count > 1) syncPop.start() }
+    property bool sure: false // zamknięcie mimo trwającego eksportu
+    onClosing: c => { if (batch.exporting && !sure) { c.accepted = false; quitPop.open() } }
     Document { id: doc; onMessage: t => toast.show(t); onSaved: p => lib.refresh(p) }
+    Batch { id: batch; document: doc; photos: lib; onMessage: (t, u) => toast.show(t, u) }
     PhotoModel { id: lib; onMessage: t => toast.show(t) }
     Component.onCompleted: browser.focusGrid()
 
     Shortcut { sequence: "Ctrl+Z"; enabled: win.developing; onActivated: doc.undo() }
     Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: win.developing; onActivated: doc.redo() }
     Shortcut { sequence: "Ctrl+O"; onActivated: openDlg.open() }
-    Shortcut { sequence: "Ctrl+E"; enabled: win.developing && doc.ready; onActivated: exportPop.open() }
+    Shortcut { sequence: "Ctrl+E"; onActivated: win.askExport() }
+    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: win.askSync() }
     Shortcut { sequence: "Ctrl+A"; enabled: !win.developing; onActivated: lib.selectAll() }
     Shortcut { sequence: "F"; enabled: win.developing; onActivated: view.fit() }
     Shortcut { sequence: "Z"; enabled: win.developing; onActivated: view.zoomTo(1) }
@@ -75,13 +81,18 @@ ApplicationWindow {
         anchors { left: parent.left; right: parent.right; leftMargin: 14; rightMargin: 14 } height: 52; spacing: 4
         Text { text: "Lico"; color: Theme.ink; font.pixelSize: 19; font.weight: Font.DemiBold; Layout.rightMargin: 10 }
         Btn { text: "Otwórz"; onClicked: openDlg.open() }
-        Item { Layout.fillWidth: true }
-        Btn { text: "Cofnij"; visible: win.developing; enabled: doc.canUndo; onClicked: doc.undo() }
-        Btn { text: "Ponów"; visible: win.developing; enabled: doc.canRedo; onClicked: doc.redo() }
-        Btn { text: "Eksportuj"; visible: win.developing; primary: true; enabled: doc.ready; onClicked: exportPop.open() }
+        Item { id: gap; Layout.fillWidth: true }
+        readonly property bool tight: win.width < 1300 // wąskie okno: ikony zamiast napisów
+        Btn { text: "Cofnij"; visible: win.developing && !head.tight; enabled: doc.canUndo; onClicked: doc.undo() }
+        Btn { text: "Ponów"; visible: win.developing && !head.tight; enabled: doc.canRedo; onClicked: doc.redo() }
+        IconBtn { visible: win.developing && head.tight; glyph: "undo"; hint: "Cofnij (Ctrl+Z)"; enabled: doc.canUndo; onClicked: doc.undo() }
+        IconBtn { visible: win.developing && head.tight; glyph: "redo"; hint: "Ponów (Ctrl+Y)"; enabled: doc.canRedo; onClicked: doc.redo() }
+        Btn { objectName: "browsePresets"; text: "Presety"; visible: !win.developing && lib.count > 0; enabled: lib.selected > 0; onClicked: { presetPop.single = false; presetPop.open() } }
+        Btn { objectName: "syncBtn"; text: "Synchronizuj"; visible: lib.count > 1; enabled: lib.currentRow >= 0 && (!win.developing || doc.ready); onClicked: win.askSync() }
+        Btn { objectName: "exportBtn"; text: "Eksportuj"; visible: win.developing || lib.count > 0; primary: true; enabled: win.developing ? doc.ready : lib.selected > 0; onClicked: win.askExport() }
     }
     Row {
-        anchors.horizontalCenter: parent.horizontalCenter; height: 52
+        objectName: "tabs"; x: Math.round(Math.min((win.width - width) / 2, head.x + gap.x + gap.width - width - 8)); height: 52 // na środku, a w wąskim oknie obok przycisków
         Repeater {
             model: win.tabs
             AbstractButton {
@@ -138,27 +149,45 @@ ApplicationWindow {
             required property string thumb
             required property string name
             required property int rating
+            required property bool isSelected
+            readonly property bool among: isSelected && lib.selected > 1
             width: Math.max(44, si.paintedWidth || 44); height: 94
             Accessible.role: Accessible.Button; Accessible.name: name
-            Image { id: si; y: 8; width: height * 1.5; height: 72; anchors.horizontalCenter: parent.horizontalCenter; source: sd.thumb; sourceSize.height: 160; fillMode: Image.PreserveAspectFit; asynchronous: true; retainWhileLoading: true; mipmap: true; opacity: sd.index === lib.currentRow || sm.containsMouse ? 1 : 0.55 }
-            Rectangle { visible: sd.index === lib.currentRow; y: 83; width: parent.width; height: 2; color: Theme.accent }
-            MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; onClicked: { lib.click(sd.index, 0); win.load(sd.index) } }
+            Image { id: si; y: 8; width: height * 1.5; height: 72; anchors.horizontalCenter: parent.horizontalCenter; source: sd.thumb; sourceSize.height: 160; fillMode: Image.PreserveAspectFit; asynchronous: true; retainWhileLoading: true; mipmap: true; opacity: sd.index === lib.currentRow || sd.among || sm.containsMouse ? 1 : 0.55 }
+            Rectangle { visible: sd.index === lib.currentRow || sd.among; y: 83; width: parent.width; height: 2; color: sd.index === lib.currentRow ? Theme.accent : "#d0d0d0" }
+            MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; onClicked: m => { lib.pick(sd.index, m.modifiers); if (!(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) win.load(sd.index) } }
         }
     }
     Item { id: side; visible: win.developing && !win.clean; width: 328; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right }
-        DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc }
+        DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc; onPresets: { presetPop.single = true; presetPop.open() } }
         RetouchPanel { id: rtPanel; objectName: "rtPanel"; visible: win.mode === "retouch"; height: parent.height; document: doc; view: view }
         DbPanel { id: dbPanel; objectName: "dbPanel"; visible: win.mode === "db"; height: parent.height; document: doc; view: view }
         EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } } }
     DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }
     FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }
-    ExportPopup { id: exportPop; document: doc }
+    ExportPopup { id: exportPop; document: doc; batch: batch; photos: lib }
+    SyncPopup { id: syncPop; batch: batch; photos: lib }
+    PresetPopup { id: presetPop; batch: batch; photos: lib; ready: doc.ready; x: win.width - width - 8; y: single ? 190 : 56 }
+    Popup { id: quitPop; objectName: "quit"; anchors.centerIn: Overlay.overlay; modal: true; padding: 24; width: 400; background: Rectangle { color: "#292929"; radius: 16 } Overlay.modal: Rectangle { color: "#99000000" }
+        contentItem: Column { spacing: 14
+            Text { text: "Trwa eksport"; color: Theme.ink; font.pixelSize: 20; font.weight: Font.DemiBold }
+            Text { width: parent.width; wrapMode: Text.WordWrap; lineHeight: 1.2; color: "#c9c9c9"; font.pixelSize: 14; text: "Gotowe: " + batch.done + " z " + batch.total + ". Jeśli zamkniesz program, pozostałe zdjęcia nie zostaną zapisane." }
+            Row { anchors.right: parent.right; spacing: 8; Btn { text: "Zamknij program"; onClicked: { win.sure = true; batch.cancelExport(); win.close() } } Btn { text: "Eksportuj dalej"; primary: true; onClicked: quitPop.close() } } } }
+    Rectangle { // postęp eksportu
+        objectName: "exportBar"; visible: batch.exporting; z: 5; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 112 } width: 380; height: 52; radius: 12; color: "#f0333333"; border.color: "#4a4a4a"
+        Text { x: 16; y: 9; width: 260; elide: Text.ElideMiddle; color: Theme.ink; font.pixelSize: 14; text: "Eksport " + Math.min(batch.done + 1, batch.total) + " z " + batch.total + "   " + batch.current }
+        Rectangle { x: 16; y: 36; width: 260; height: 3; radius: 2; color: Theme.line; Rectangle { height: 3; radius: 2; color: Theme.accent; width: batch.total ? parent.width * batch.done / batch.total : 0 } }
+        Btn { objectName: "exportCancel"; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: "Przerwij"; onClicked: batch.cancelExport() }
+    }
     Rectangle {
         id: toast
-        function show(t) { tt.text = t; opacity = 1; tm.restart() }
-        opacity: 0; visible: opacity > 0; y: 64; anchors.horizontalCenter: parent.horizontalCenter; radius: 10; color: Theme.ink; width: Math.min(tt.implicitWidth + 32, win.width - 40); height: 38
-        Text { id: tt; anchors.centerIn: parent; width: parent.width - 32; elide: Text.ElideMiddle; color: "#161616"; font.pixelSize: 14 }
+        property string undo
+        function show(t, u) { tt.text = t; undo = u || ""; opacity = 1; tm.interval = undo || t.length > 70 ? 9000 : 3500; tm.restart() }
+        opacity: 0; visible: opacity > 0; z: 6; y: 64; anchors.horizontalCenter: parent.horizontalCenter; radius: 10; color: Theme.ink; width: Math.min(tt.implicitWidth + 32 + (undo ? 76 : 0), win.width - 40); height: 38
+        Text { objectName: "toastUndo"; visible: toast.undo; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } text: "Cofnij"; color: "#161616"; font.pixelSize: 14; font.weight: Font.DemiBold; font.underline: uh.hovered; Accessible.role: Accessible.Button; Accessible.name: text; HoverHandler { id: uh; cursorShape: Qt.PointingHandCursor }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { const u = toast.undo; toast.undo = ""; toast.opacity = 0; if (u === "sync") batch.undoSync(); else batch.restorePreset() } } }
+        Text { id: tt; objectName: "toastText"; x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 32 - (toast.undo ? 76 : 0); elide: Text.ElideMiddle; color: "#161616"; font.pixelSize: 14 }
         Behavior on opacity { NumberAnimation { duration: 180 } }
-        Timer { id: tm; interval: 3500; onTriggered: toast.opacity = 0 }
+        Timer { id: tm; onTriggered: toast.opacity = 0 }
     }
 }
