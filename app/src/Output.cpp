@@ -51,6 +51,10 @@ QImage render(const RawImage &im, const Develop &d, int maxSide) {
         for (int x = 0; x < w; x++, s += step * 4, q += 4) { auto v = glsl::developPixel({f[s[0]], f[s[1]], f[s[2]]}, p); q[0] = uint16_t(v.x * 65535 + .5f); q[1] = uint16_t(v.y * 65535 + .5f); q[2] = uint16_t(v.z * 65535 + .5f); q[3] = 65535; } } });
     return o;
 }
+QImage toSrgb(QImage r) {
+    if (r.isNull()) return r; r.convertTo(QImage::Format_RGBX64); static const Xf x(iccProfile(SRGB), TYPE_RGBA_16, TYPE_RGB_8); QImage o(r.size(), QImage::Format_RGB888);
+    for (int y = 0; y < r.height(); y++) cmsDoTransform(x.t, r.constScanLine(y), o.scanLine(y), r.width()); return o;
+}
 static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &path) {
 #ifdef Q_OS_WIN
     TIFF *t = TIFFOpenW(reinterpret_cast<const wchar_t *>(path.utf16()), "w");

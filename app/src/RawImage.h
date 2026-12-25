@@ -1,6 +1,7 @@
 #pragma once
 #include "Develop.h"
 #include <QByteArray>
+#include <QDateTime>
 #include <QImage>
 #include <functional>
 #include <memory>
@@ -15,6 +16,8 @@ struct RawImage {
 };
 using RawPtr = std::shared_ptr<const RawImage>;
 namespace RawLoader {
+struct Meta { QString camera; QDateTime time; };
+Meta meta(const QString &path);                                      // bez dekodowania obrazu
 QImage embeddedPreview(const QString &path);                         // milisekundy
 RawPtr load(const QString &path, bool half, QString *error = nullptr); // half: ćwierć pikseli, szybko
 }

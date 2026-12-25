@@ -10,6 +10,7 @@ class Document : public QObject {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString name READ name NOTIFY imageChanged)
+    Q_PROPERTY(QString path READ path NOTIFY imageChanged)
     Q_PROPERTY(QString info READ info NOTIFY imageChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY imageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
@@ -21,6 +22,7 @@ public:
     explicit Document(QObject *p = nullptr);
     ~Document() override;
     QString name() const { return m_name; }
+    QString path() const { return m_path; }
     QString info() const { return m_img ? m_img->camera + QStringLiteral("   ") + m_img->info : QString(); }
     bool ready() const { return !!m_img; }
     bool busy() const { return m_jobs > 0; }
@@ -45,11 +47,12 @@ public:
     Q_INVOKABLE void exportTo(const QUrl &url, int longSide, int space, int quality);
 signals:
     void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged();
+    void saved(const QString &path); // zmieniły się ustawienia lub miniatura
     void message(const QString &text);
 private:
-    void step(int d); void changed(); void updateHistogram(); void jobs(int d); void saveSidecar(); bool readSidecar();
+    void step(int d); void changed(); void updateHistogram(); void jobs(int d); void saveSidecar(); void updateThumb();
     void loaded(RawPtr img, const QString &err);
     QString m_path, m_name; RawPtr m_img; QImage m_preview; Develop m_dev, m_def; std::vector<Develop> m_hist; int m_pos = -1, m_rev = 0, m_jobs = 0, m_gen = 0;
     std::shared_ptr<std::atomic<int>> m_want = std::make_shared<std::atomic<int>>(0);
-    QVariantList m_histo; QTimer m_ht; QThreadPool m_pool;
+    QVariantList m_histo; QTimer m_ht, m_tt; QThreadPool m_pool;
 };

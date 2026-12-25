@@ -1,5 +1,7 @@
 #include "Output.h"
+#include "Sidecar.h"
 #include <QColorSpace>
+#include <QJsonArray>
 #include <QtTest>
 // Plik testowy: tests/make_dng.py; ścieżka w zmiennej LICO_TEST_RAW
 class T : public QObject {
@@ -26,6 +28,8 @@ private slots:
             QVERIFY(c.red() > c.green() && c.green() > c.blue());
         }
     }
+    void sidecar() { QTemporaryDir t; const QString p = t.filePath("ą.ARW"); Sidecar s; s.root["przyszłe"] = QJsonArray{1, 2}; s.setRating(4); QVERIFY(s.save(p)); s = Sidecar::load(p); QCOMPARE(s.rating(), 4); QCOMPARE(s.root["przyszłe"].toArray().size(), 2); QCOMPARE(s.developKey(), QStringLiteral("0"));
+        Develop d; d.exposure = 99; s.setDevelop(toJson(d)); QVERIFY(s.save(p)); s = Sidecar::load(p); QCOMPARE(s.rating(), 4); Develop e; applyJson(e, s.develop()); QCOMPARE(e.exposure, 5.0); QVERIFY(s.developKey() != u"0"); s.root = {}; QVERIFY(s.save(p)); QVERIFY(!QFile::exists(Sidecar::pathFor(p))); }
     void badFile() { QTemporaryFile f; QVERIFY(f.open()); f.write("nie raw"); f.flush(); QString e; QVERIFY(!RawLoader::load(f.fileName(), false, &e)); QVERIFY(!e.isEmpty()); QVERIFY(!RawLoader::load(QStringLiteral("/brak/pliku.arw"), true, &e)); }
 };
 QTEST_MAIN(T)

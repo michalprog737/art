@@ -1,4 +1,6 @@
 #include "Document.h"
+#include "Library.h"
+#include "Thumbs.h"
 #include "Viewport.h"
 #include <QCommandLineParser>
 #include <QFileInfo>
@@ -22,9 +24,11 @@ int main(int argc, char **argv) {
     for (auto *f : {"Regular", "Medium", "SemiBold"}) QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Geist-%1.ttf").arg(QLatin1String(f)));
     QFont font("Geist"); font.setPixelSize(14); app.setFont(font); QQuickStyle::setStyle("Basic");
     QQmlApplicationEngine en; QObject::connect(&en, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    en.addImageProvider("thumb", new ThumbProvider);
     en.loadFromModule("Lico", "Main"); if (en.rootObjects().isEmpty()) return 1;
     auto *w = qobject_cast<QQuickWindow *>(en.rootObjects().first()); auto *doc = w->findChild<Document *>();
-    if (!file.isEmpty()) doc->open(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
-    if (cl.isSet(sh)) { auto *t = new QTimer(&app); QObject::connect(t, &QTimer::timeout, &app, [&, t] { if (!file.isEmpty() && (!doc->fullLoaded() || doc->busy())) return; t->stop(); for (auto &s : cl.values(st)) doc->setParam(s.section('=', 0, 0), s.section('=', 1).toDouble()); QTimer::singleShot(700, &app, [&] { app.exit(w->grabWindow().save(cl.value(sh)) ? 0 : 1); }); }); t->start(100); }
+    auto *lib = w->findChild<PhotoModel *>(); if (file.isEmpty()) lib->restore(); else QMetaObject::invokeMethod(w, "openAny", Q_ARG(QVariant, QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath())));
+    const bool photo = QFileInfo(file).isFile();
+    if (cl.isSet(sh)) { auto *t = new QTimer(&app); QObject::connect(t, &QTimer::timeout, &app, [&, t] { if (photo && (!doc->fullLoaded() || doc->busy())) return; t->stop(); for (auto &s : cl.values(st)) doc->setParam(s.section('=', 0, 0), s.section('=', 1).toDouble()); QTimer::singleShot(photo ? 700 : 2500, &app, [&] { app.exit(w->grabWindow().save(cl.value(sh)) ? 0 : 1); }); }); t->start(100); }
     return app.exec();
 }

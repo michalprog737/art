@@ -17,6 +17,10 @@ static int openRaw(LibRaw &r, const QString &p) {
     return r.open_file(QFile::encodeName(p).constData());
 #endif
 }
+RawLoader::Meta RawLoader::meta(const QString &path) {
+    auto r = std::make_unique<LibRaw>(); if (openRaw(*r, path)) return {};
+    return {QString::fromUtf8(r->imgdata.idata.model), QDateTime::fromSecsSinceEpoch(r->imgdata.other.timestamp)};
+}
 QImage RawLoader::embeddedPreview(const QString &path) {
     auto r = std::make_unique<LibRaw>();
     if (openRaw(*r, path) || r->unpack_thumb()) return {};

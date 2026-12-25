@@ -4,18 +4,38 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 ApplicationWindow {
     id: win
-    visible: true; width: 1440; height: 900; minimumWidth: 860; minimumHeight: 560; title: doc.name ? doc.name + " – Lico" : "Lico"; color: Theme.bg
+    visible: true; width: 1440; height: 900; minimumWidth: 980; minimumHeight: 560; color: Theme.bg
+    title: (developing && doc.name ? doc.name + " – " : "") + "Lico"
+    property string mode: "browse"
     property bool clean: false
-    readonly property Document document_: doc
-    Document { id: doc; onMessage: t => toast.show(t) }
-    Shortcut { sequence: "Ctrl+Z"; onActivated: doc.undo() }
-    Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; onActivated: doc.redo() }
+    readonly property bool developing: mode === "develop"
+    // kolejność kart = kolejność przetwarzania zdjęcia
+    readonly property var tabs: [["browse", "Przeglądaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", false], ["develop", "Wywołaj", true]]
+    function go(m) {
+        if (m === "develop" && lib.currentRow >= 0) load(lib.currentRow)
+        mode = m; if (m === "browse") { browser.focusGrid(); Qt.callLater(browser.showCurrent) } else { view.forceActiveFocus(); Qt.callLater(strip.showCurrent) }
+    }
+    function load(row) { const u = lib.urlAt(row); if (u.toString()) doc.open(u) }
+    function openRow(row) { lib.click(row, 0); go("develop") }
+    function step(d) { lib.step(d); if (developing) { load(lib.currentRow); strip.showCurrent() } else browser.showCurrent() }
+    function openAny(url) { lib.openUrl(url); if (lib.currentRow >= 0) go("develop"); else go("browse") }
+    Document { id: doc; onMessage: t => toast.show(t); onSaved: p => lib.refresh(p) }
+    PhotoModel { id: lib; onMessage: t => toast.show(t) }
+    Component.onCompleted: browser.focusGrid()
+
+    Shortcut { sequence: "Ctrl+Z"; enabled: win.developing; onActivated: doc.undo() }
+    Shortcut { sequences: ["Ctrl+Y", "Ctrl+Shift+Z"]; enabled: win.developing; onActivated: doc.redo() }
     Shortcut { sequence: "Ctrl+O"; onActivated: openDlg.open() }
-    Shortcut { sequence: "Ctrl+E"; enabled: doc.ready; onActivated: exportPop.open() }
-    Shortcut { sequence: "F"; onActivated: view.fit() }
-    Shortcut { sequence: "1"; onActivated: view.zoomTo(1) }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.developing && doc.ready; onActivated: exportPop.open() }
+    Shortcut { sequence: "Ctrl+A"; enabled: !win.developing; onActivated: lib.selectAll() }
+    Shortcut { sequence: "F"; enabled: win.developing; onActivated: view.fit() }
+    Shortcut { sequence: "Z"; enabled: win.developing; onActivated: view.zoomTo(1) }
+    Shortcut { sequence: "G"; onActivated: win.go("browse") }
+    Shortcut { sequence: "PgDown"; onActivated: win.step(1) }
+    Shortcut { sequence: "PgUp"; onActivated: win.step(-1) }
     Shortcut { sequence: "F11"; onActivated: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.clean = !win.clean }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: win.developing; onActivated: win.clean = !win.clean }
+    Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); onActivated: lib.rate(index) } }
 
     RowLayout {
         id: head
@@ -23,28 +43,28 @@ ApplicationWindow {
         Text { text: "Lico"; color: Theme.ink; font.pixelSize: 19; font.weight: Font.DemiBold; Layout.rightMargin: 10 }
         Btn { text: "Otwórz"; onClicked: openDlg.open() }
         Item { Layout.fillWidth: true }
-        Btn { text: "Cofnij"; enabled: doc.canUndo; onClicked: doc.undo() }
-        Btn { text: "Ponów"; enabled: doc.canRedo; onClicked: doc.redo() }
-        Btn { text: "Eksportuj"; primary: true; enabled: doc.ready; onClicked: exportPop.open() }
+        Btn { text: "Cofnij"; visible: win.developing; enabled: doc.canUndo; onClicked: doc.undo() }
+        Btn { text: "Ponów"; visible: win.developing; enabled: doc.canRedo; onClicked: doc.redo() }
+        Btn { text: "Eksportuj"; visible: win.developing; primary: true; enabled: doc.ready; onClicked: exportPop.open() }
     }
     Row {
         anchors.horizontalCenter: parent.horizontalCenter; height: 52
         Repeater {
-            model: ["Przeglądaj", "Wywołaj", "Dodge & burn", "Retuszuj"]
-            Item {
+            model: win.tabs
+            AbstractButton {
                 id: tab
-                required property string modelData
-                required property int index
-                width: tl.width + 36; height: 52
-                Text { id: tl; anchors.centerIn: parent; text: tab.modelData; font.pixelSize: 15; color: tab.index === 1 ? Theme.ink : "#6d6d6d" }
-                Rectangle { visible: tab.index === 1; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } width: tl.width; height: 2; color: Theme.accent }
-                HoverHandler { id: hh }
-                ToolTip.visible: hh.hovered && index !== 1; ToolTip.text: "W kolejnym etapie"; ToolTip.delay: 300
+                required property var modelData
+                readonly property bool on: win.mode === modelData[0]
+                objectName: "tab_" + modelData[0]; text: modelData[1]; width: tl.width + 36; height: 52; focusPolicy: Qt.TabFocus
+                onClicked: modelData[2] ? win.go(modelData[0]) : toast.show(modelData[1] + ": w kolejnym etapie")
+                contentItem: Item { Text { id: tl; anchors.centerIn: parent; text: tab.text; font.pixelSize: 15; color: tab.on ? Theme.ink : !tab.modelData[2] ? "#666666" : tab.hovered ? Theme.ink : Theme.dim } }
+                Rectangle { visible: tab.on || tab.visualFocus; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } width: tl.width; height: 2; color: Theme.accent }
             }
         }
     }
+    Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
-        anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
+        visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
         Viewport { id: view; objectName: "view"; anchors.fill: parent; document: doc }
         Text { x: 14; y: 12; width: parent.width - 220; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 13; style: Text.Outline; styleColor: "#80000000" }
         Row {
@@ -52,69 +72,36 @@ ApplicationWindow {
             Btn { text: "Dopasuj"; onClicked: view.fit() } Btn { text: "100%"; onClicked: view.zoomTo(1) }
             Text { width: 48; height: 34; text: Math.round(view.zoom * 100) + "%"; color: "#d2d2d2"; font.pixelSize: 13; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter }
         }
-        Column {
-            anchors.centerIn: parent; spacing: 14; visible: !doc.name
-            Text { text: "Upuść tutaj zdjęcie RAW"; color: Theme.ink; font.pixelSize: 22; anchors.horizontalCenter: parent.horizontalCenter }
-            Btn { text: "Wybierz plik"; primary: true; anchors.horizontalCenter: parent.horizontalCenter; onClicked: openDlg.open() }
-        }
+        Text { anchors.centerIn: parent; visible: !doc.name; text: "Wybierz zdjęcie w karcie Przeglądaj"; color: Theme.dim; font.pixelSize: 18 }
         Rectangle { // postęp
             visible: doc.busy; anchors.bottom: parent.bottom; height: 2; width: parent.width * 0.25; color: Theme.accent
             SequentialAnimation on x { running: doc.busy; loops: Animation.Infinite; NumberAnimation { from: 0; to: view.width * 0.75; duration: 900; easing.type: Easing.InOutSine } NumberAnimation { to: 0; duration: 900; easing.type: Easing.InOutSine } }
         }
-        DropArea { anchors.fill: parent; onDropped: d => { if (d.hasUrls) doc.open(d.urls[0]) } }
     }
-    Rectangle {
-        id: side
-        visible: !win.clean; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right } width: 328; color: Theme.panel
-        Canvas {
-            id: hist
-            x: 16; y: 14; width: 296; height: 72
-            Connections { target: doc; function onHistogramChanged() { hist.requestPaint() } }
-            onPaint: { const c = getContext("2d"), h = doc.histogram; c.globalCompositeOperation = "source-over"; c.clearRect(0, 0, width, height); if (!h.length) return; c.globalCompositeOperation = "lighter"
-                const col = ["#b0483f", "#4d9458", "#4a72b8"]; for (let k = 0; k < 3; k++) { c.fillStyle = col[k]; c.beginPath(); c.moveTo(0, height); for (let i = 0; i < 64; i++) c.lineTo(i / 63 * width, height - h[k][i] * height); c.lineTo(width, height); c.fill() } }
-        }
-        Flickable {
-            anchors { fill: parent; topMargin: 96 } contentHeight: col.height + 20; clip: true; boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            Column {
-                id: col
-                x: 16; width: 296
-                component Head: Text { color: Theme.dim; font.pixelSize: 14; font.weight: Font.Medium; topPadding: 14; bottomPadding: 6 }
-                RowLayout { width: parent.width; Text { text: "Wywołanie"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.fillWidth: true } Btn { text: "Zeruj"; enabled: doc.ready; onClicked: doc.reset() } }
-                Head { text: "Balans bieli"; topPadding: 4 }
-                Param { width: parent.width; doc: win.document_; key: "temp"; label: "Temperatura"; from: 2000; to: 12000; step: 10 }
-                Param { width: parent.width; doc: win.document_; key: "tint"; label: "Tinta"; from: -150; to: 150 }
-                Head { text: "Światło" }
-                Param { width: parent.width; doc: win.document_; key: "exposure"; label: "Ekspozycja"; from: -5; to: 5; step: 0.05; decimals: 2 }
-                Repeater { model: [["contrast", "Kontrast"], ["highlights", "Światła"], ["shadows", "Cienie"], ["whites", "Biele"], ["blacks", "Czernie"]]
-                    Param { required property var modelData; width: col.width; doc: win.document_; key: modelData[0]; label: modelData[1] } }
-                Head { text: "Kolor" }
-                Param { width: parent.width; doc: win.document_; key: "vibrance"; label: "Jaskrawość" }
-                Param { width: parent.width; doc: win.document_; key: "saturation"; label: "Nasycenie" }
-            }
+    ListView {
+        id: strip
+        objectName: "strip"
+        function showCurrent() { if (lib.currentRow >= 0) positionViewAtIndex(lib.currentRow, ListView.Contain) }
+        visible: win.developing && !win.clean && lib.count > 0; height: 94; anchors { left: parent.left; right: side.left; bottom: parent.bottom; leftMargin: 8; rightMargin: 8 }
+        orientation: ListView.Horizontal; clip: true; model: lib; spacing: 6; boundsBehavior: Flickable.StopAtBounds; reuseItems: true
+        WheelHandler { acceptedDevices: PointerDevice.Mouse; onWheel: e => strip.contentX = Math.max(strip.originX, Math.min(strip.originX + Math.max(0, strip.contentWidth - strip.width), strip.contentX - e.angleDelta.y)) }
+        delegate: Item {
+            id: sd
+            required property int index
+            required property string thumb
+            required property string name
+            required property int rating
+            width: Math.max(44, si.paintedWidth || 44); height: 94
+            Accessible.role: Accessible.Button; Accessible.name: name
+            Image { id: si; y: 8; width: height * 1.5; height: 72; anchors.horizontalCenter: parent.horizontalCenter; source: sd.thumb; sourceSize.height: 160; fillMode: Image.PreserveAspectFit; asynchronous: true; retainWhileLoading: true; mipmap: true; opacity: sd.index === lib.currentRow || sm.containsMouse ? 1 : 0.55 }
+            Rectangle { visible: sd.index === lib.currentRow; y: 83; width: parent.width; height: 2; color: Theme.accent }
+            MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; onClicked: { lib.click(sd.index, 0); win.load(sd.index) } }
         }
     }
-    FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.ARW *.dng *.DNG)", "Wszystkie pliki (*)"]; onAccepted: doc.open(selectedFile) }
-    FileDialog { id: saveDlg; title: "Eksportuj"; fileMode: FileDialog.SaveFile; onAccepted: doc.exportTo(selectedFile, [0, 2048, 1350][fs.currentIndex], fc.currentIndex, Math.round(fq.value)) }
-    Popup {
-        id: exportPop
-        objectName: "export"
-        anchors.centerIn: Overlay.overlay; modal: true; padding: 24; width: 400
-        background: Rectangle { color: "#292929"; radius: 16 }
-        Overlay.modal: Rectangle { color: "#99000000" }
-        contentItem: GridLayout {
-            columns: 2; rowSpacing: 10; columnSpacing: 12
-            component Lab: Text { color: "#c9c9c9"; font.pixelSize: 14 }
-            Text { text: "Eksportuj"; color: Theme.ink; font.pixelSize: 20; font.weight: Font.DemiBold; Layout.columnSpan: 2; Layout.bottomMargin: 6 }
-            Lab { text: "Format" } Pick { id: ff; model: ["JPEG", "TIFF 16-bit"]; Layout.fillWidth: true }
-            Lab { text: "Rozmiar" } Pick { id: fs; model: ["Oryginalny", "Dłuższy bok 2048 px", "Dłuższy bok 1350 px"]; Layout.fillWidth: true }
-            Lab { text: "Kolor" } Pick { id: fc; model: ["sRGB", "Adobe RGB", "ProPhoto RGB"]; Layout.fillWidth: true }
-            Lab { text: "Jakość: " + Math.round(fq.value); visible: ff.currentIndex === 0 } Slider { id: fq; visible: ff.currentIndex === 0; from: 60; to: 100; value: 95; Layout.fillWidth: true }
-            Row { Layout.columnSpan: 2; Layout.alignment: Qt.AlignRight; Layout.topMargin: 10; spacing: 8
-                Btn { text: "Anuluj"; onClicked: exportPop.close() }
-                Btn { text: "Wybierz miejsce"; primary: true; onClicked: { exportPop.close(); const e = ff.currentIndex ? "tif" : "jpg"; saveDlg.defaultSuffix = e; saveDlg.nameFilters = ff.currentIndex ? ["TIFF (*.tif)"] : ["JPEG (*.jpg)"]; saveDlg.selectedFile = doc.exportName(e); saveDlg.open() } } }
-        }
-    }
+    DevelopPanel { id: side; visible: win.developing && !win.clean; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right } document: doc }
+    DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }
+    FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }
+    ExportPopup { id: exportPop; document: doc }
     Rectangle {
         id: toast
         function show(t) { tt.text = t; opacity = 1; tm.restart() }

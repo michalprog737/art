@@ -1,24 +1,17 @@
 #include "Document.h"
+#include "Sidecar.h"
+#include "Thumbs.h"
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QPointer>
-#include <QSaveFile>
-static const char *FIELDS[] = {"temp", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "vibrance", "saturation"};
-static double limited(const QString &n, double v) {
-    if (!std::isfinite(v)) return 0;
-    if (n == u"temp") return std::clamp(v, 2000.0, 15000.0);
-    if (n == u"tint") return std::clamp(v, -150.0, 150.0);
-    if (n == u"exposure") return std::clamp(v, -5.0, 5.0);
-    return std::clamp(v, -100.0, 100.0);
-}
 Document::Document(QObject *p) : QObject(p) {
     m_pool.setMaxThreadCount(1); // jedno zdjęcie naraz: pełne a7R II to ok. 1 GB w szczycie
     m_ht.setSingleShot(true); m_ht.setInterval(40); connect(&m_ht, &QTimer::timeout, this, &Document::updateHistogram);
+    m_tt.setSingleShot(true); m_tt.setInterval(500); connect(&m_tt, &QTimer::timeout, this, &Document::updateThumb);
 }
-Document::~Document() { ++*m_want; m_pool.waitForDone(); }
+Document::~Document() { if (m_tt.isActive()) updateThumb(); ++*m_want; m_pool.waitForDone(); }
 void Document::jobs(int d) { m_jobs += d; emit busyChanged(); }
 void Document::open(const QUrl &url) {
+    if (m_tt.isActive()) { m_tt.stop(); updateThumb(); }
     m_path = url.isLocalFile() ? url.toLocalFile() : url.toString(); m_name = QFileInfo(m_path).fileName();
     m_img.reset(); m_preview = {}; m_hist.clear(); m_pos = -1; m_histo.clear();
     const int gen = m_gen = ++*m_want; const QString path = m_path; auto want = m_want; QPointer<Document> self(this);
@@ -38,26 +31,20 @@ void Document::open(const QUrl &url) {
 void Document::loaded(RawPtr img, const QString &err) {
     if (!img) { emit message(QStringLiteral("Nie można otworzyć %1: %2").arg(m_name, err)); return; }
     const bool first = !m_img; m_img = img; m_preview = {};
-    if (first) { m_dev = m_def = Develop::defaults(img->color); readSidecar(); m_hist = {m_dev}; m_pos = 0; }
+    if (first) { m_dev = m_def = Develop::defaults(img->color); applyJson(m_dev, Sidecar::load(m_path).develop()); m_hist = {m_dev}; m_pos = 0; }
     emit imageChanged(); changed();
 }
 void Document::changed() { ++m_rev; emit paramsChanged(); if (!m_ht.isActive()) m_ht.start(); }
-void Document::setParam(const QString &n, double v) { auto *f = m_dev.field(n); if (!f || !m_img) return; v = limited(n, v); if (*f == v) return; *f = v; changed(); }
+void Document::setParam(const QString &n, double v) { auto *f = m_dev.field(n); if (!f || !m_img) return; v = limitedParam(n, v); if (*f == v) return; *f = v; changed(); }
 void Document::commit() { if (!m_img || m_pos < 0 || m_hist[m_pos] == m_dev) return; m_hist.resize(m_pos + 1); m_hist.push_back(m_dev); if (m_hist.size() > 200) m_hist.erase(m_hist.begin()); m_pos = int(m_hist.size()) - 1; saveSidecar(); emit paramsChanged(); }
 void Document::reset() { if (!m_img) return; m_dev = m_def; changed(); commit(); }
 void Document::step(int d) { int n = m_pos + d; if (n < 0 || n >= int(m_hist.size())) return; m_pos = n; m_dev = m_hist[n]; saveSidecar(); changed(); }
 // Ustawienia leżą obok zdjęcia (DSC1.ARW.lico); oryginał otwieramy wyłącznie do odczytu.
 void Document::saveSidecar() {
-    QJsonObject d; for (auto *k : FIELDS) d[QLatin1String(k)] = *m_dev.field(QLatin1String(k));
-    QSaveFile f(m_path + QStringLiteral(".lico")); const QByteArray b = QJsonDocument(QJsonObject{{"version", 1}, {"develop", d}}).toJson();
-    if (!f.open(QIODevice::WriteOnly) || f.write(b) != b.size() || !f.commit()) emit message(QStringLiteral("Nie można zapisać ustawień obok zdjęcia"));
+    auto s = Sidecar::load(m_path); s.setDevelop(m_dev == m_def ? QJsonObject() : toJson(m_dev)); // zostawia ocenę
+    if (!s.save(m_path)) emit message(QStringLiteral("Nie można zapisać ustawień obok zdjęcia")); else m_tt.start();
 }
-bool Document::readSidecar() {
-    QFile f(m_path + QStringLiteral(".lico")); if (!f.open(QIODevice::ReadOnly)) return false;
-    const auto d = QJsonDocument::fromJson(f.readAll()).object()["develop"].toObject();
-    for (auto *k : FIELDS) if (d[QLatin1String(k)].isDouble()) *m_dev.field(QLatin1String(k)) = limited(QLatin1String(k), d[QLatin1String(k)].toDouble());
-    return !d.isEmpty();
-}
+void Document::updateThumb() { if (!m_img) return; if (m_dev != m_def) Thumbs::put(m_path, Thumbs::render(*m_img, m_dev)); emit saved(m_path); }
 void Document::updateHistogram() {
     m_histo.clear(); if (m_img) {
         const QImage im = Output::render(*m_img, m_dev, 320); std::array<std::array<int, 64>, 3> h{};
