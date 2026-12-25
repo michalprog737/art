@@ -1,4 +1,5 @@
 #include "RawImage.h"
+#include <QColorSpace>
 #include <QFile>
 #include <QTransform>
 #include <functional>
@@ -27,6 +28,7 @@ QImage RawLoader::embeddedPreview(const QString &path) {
     auto &t = r->imgdata.thumbnail;
     if (t.tformat != LIBRAW_THUMBNAIL_JPEG) return {};
     QImage im = QImage::fromData(reinterpret_cast<const uchar *>(t.thumb), t.tlength);
+    if (r->imgdata.color.ExifColorSpace == LIBRAW_COLORSPACE_AdobeRGB) { im.setColorSpace(QColorSpace::AdobeRgb); im.convertToColorSpace(QColorSpace::SRgb); } // Sony nie wpisuje profilu do podglądu
     int f = r->imgdata.sizes.flip; QTransform x;
     if (f == 3) x.rotate(180); else if (f == 5) x.rotate(270); else if (f == 6) x.rotate(90);
     return (f ? im.transformed(x) : im).convertToFormat(QImage::Format_RGBA8888);
@@ -35,12 +37,13 @@ RawPtr RawLoader::load(const QString &path, bool half, QString *error) {
     auto r = std::make_unique<LibRaw>(); auto &P = r->imgdata.params; auto &C = r->imgdata.color; auto &I = r->imgdata.idata;
     auto fail = [&](int e) -> RawPtr { if (error) *error = QString::fromUtf8(libraw_strerror(e)); return nullptr; };
     if (int e = openRaw(*r, path)) return fail(e);
+    const auto &Z = r->imgdata.sizes; const QSize full = Z.flip & 4 ? QSize(Z.height, Z.width) : QSize(Z.width, Z.height);
     P.output_color = 0; P.gamm[0] = P.gamm[1] = 1; P.no_auto_bright = 1; P.output_bps = 16; P.use_camera_wb = 1;
     P.adjust_maximum_thr = 0; // stały poziom bieli: ta sama ekspozycja dla całej serii
     P.half_size = half; P.user_qual = 3; // AHD
     if (int e = r->unpack()) return fail(e);
     if (int e = r->dcraw_process()) return fail(e);
-    auto out = std::make_shared<RawImage>(); out->half = half;
+    auto out = std::make_shared<RawImage>(); out->half = half; out->full = full;
     double s = 0; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s += std::abs(out->color.xyzToCam[i * 3 + j] = C.cam_xyz[i][j]);
     if (s < 0.01) out->color.xyzToCam = {3.2404542, -1.5371385, -0.4985314, -0.9692660, 1.8760108, 0.0415560, 0.0556434, -0.2040259, 1.0572252};
     const float *m = C.cam_mul[0] > 0 && C.cam_mul[1] > 0 && C.cam_mul[2] > 0 ? C.cam_mul : C.pre_mul;

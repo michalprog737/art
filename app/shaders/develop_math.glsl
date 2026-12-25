@@ -10,12 +10,11 @@ struct DevParams {
 };
 FN float lum(vec3 c) { return dot(c, vec3(0.2627f, 0.6780f, 0.0593f)); }
 FN float enc1(float x) { return pow(max(x, 0.0f), 1.0f / 2.2f); }
-// Łagodne ramię w światłach; peak = najjaśniejsza możliwa wartość po ekspozycji.
-FN float shoulder(float v, float peak) {
-    float t = 0.65f, r = 1.0f - t;
-    if (v <= t) return v;
-    float n = 1.0f - exp(-(max(peak, 1.35f) - t) / r);
-    return min(1.0f, t + r * (1.0f - exp(-(v - t) / r)) / n);
+// Podstawowa krzywa wywołania, dopasowana do JPEG-ów z a6300 (styl Standard): kontrast w tonach średnich, łagodne światła.
+// peak = najjaśniejsza możliwa wartość po ekspozycji; trafia dokładnie w biel, więc światła nie urywają się nagle.
+FN float baseTone(float x, float peak) {
+    float t = pow(max(x, 0.0f), 2.45f), q = pow(max(peak, 1.0f), 2.45f);
+    return min(1.0f, t / (t + 0.0752f) * (q + 0.0752f) / q);
 }
 FN vec3 developPixel(vec3 cam, DevParams p) {
     float clipAmt = smoothstep(0.92f, 1.0f, max(cam.x, max(cam.y, cam.z))) * smoothstep(0.55f, 0.95f, min(cam.x, min(cam.y, cam.z)));
@@ -26,7 +25,7 @@ FN vec3 developPixel(vec3 cam, DevParams p) {
                   p.m2.x * c.x + p.m2.y * c.y + p.m2.z * c.z);
     r = r * p.wb.w;
     float pk = enc1(p.wb.w);
-    vec3 v = vec3(shoulder(enc1(r.x), pk), shoulder(enc1(r.y), pk), shoulder(enc1(r.z), pk));
+    vec3 v = vec3(baseTone(enc1(r.x), pk), baseTone(enc1(r.y), pk), baseTone(enc1(r.z), pk));
     float l = lum(v);
     float d = p.tone.y * 0.32f * smoothstep(0.35f, 1.0f, l) * (1.0f - 0.45f * l);
     d += p.tone.z * 0.34f * (1.0f - smoothstep(0.0f, 0.62f, l)) * min(1.0f, l * 4.0f);

@@ -9,8 +9,8 @@ ApplicationWindow {
     property string mode: "browse"
     property bool clean: false
     readonly property bool developing: mode === "develop"
-    // kolejność kart = kolejność przetwarzania zdjęcia
-    readonly property var tabs: [["browse", "Przeglądaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", false], ["develop", "Wywołaj", true]]
+    // obliczenia zawsze biegną: retusz, dodge & burn, wywołanie, edycja (warstwy)
+    readonly property var tabs: [["browse", "Przeglądaj", true], ["develop", "Wywołaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", false], ["edit", "Edycja", true]]
     function go(m) {
         if (m === "develop" && lib.currentRow >= 0) load(lib.currentRow)
         mode = m; if (m === "browse") { browser.focusGrid(); Qt.callLater(browser.showCurrent) } else { view.forceActiveFocus(); Qt.callLater(strip.showCurrent) }

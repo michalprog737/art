@@ -10,7 +10,7 @@
 #include <QStandardPaths>
 namespace Thumbs {
 static QString cacheDir() { static const QString d = [] { const QString p = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/miniatury"); QDir().mkpath(p); return p; }(); return d; }
-static QString cacheFile(const QString &photo, const QString &key) { const QFileInfo f(photo); const QString s = QStringLiteral("2|%1|%2|%3|%4").arg(f.absoluteFilePath()).arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch()).arg(key); return cacheDir() + u'/' + QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha1).toHex()) + QStringLiteral(".jpg"); }
+static QString cacheFile(const QString &photo, const QString &key) { const QFileInfo f(photo); const QString s = QStringLiteral("3|%1|%2|%3|%4").arg(f.absoluteFilePath()).arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch()).arg(key); return cacheDir() + u'/' + QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha1).toHex()) + QStringLiteral(".jpg"); }
 static void store(const QString &file, const QImage &im) { QSaveFile f(file); if (f.open(QIODevice::WriteOnly) && im.save(&f, "JPG", 88)) f.commit(); }
 QString url(const QString &photo, const QString &key) { return QStringLiteral("image://thumb/%1/%2").arg(QString::fromLatin1(photo.toUtf8().toHex()), key); }
 QImage render(const RawImage &im, const Develop &d) { return Output::toSrgb(Output::render(im, d, SIDE * 3).scaled(SIDE, SIDE, Qt::KeepAspectRatio, Qt::SmoothTransformation)); }

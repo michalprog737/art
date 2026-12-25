@@ -52,8 +52,7 @@ glsl::DevParams params(const CameraColor &c, const Develop &d) {
     p.m0 = row(0); p.m1 = row(1); p.m2 = row(2);
     // zapisany "as shot" ma zaokrąglone K; przy niezmienionych suwakach mnożnik ma być dokładnie 1
     Develop def = Develop::defaults(c); V3 a = multipliers(c, def.temp, def.tint), b = multipliers(c, d.temp, d.tint);
-    constexpr double BASE_EV = 0.7; // RAW jest naświetlany z zapasem na światła
-    p.wb = {float(b[0] / a[0]), 1, float(b[2] / a[2]), float(std::exp2(d.exposure + BASE_EV))};
+    p.wb = {float(b[0] / a[0]), 1, float(b[2] / a[2]), float(std::exp2(d.exposure))};
     p.tone = {float(d.contrast / 100), float(d.highlights / 100), float(d.shadows / 100), float(d.whites / 100)};
     p.col = {float(d.blacks / 100), float(d.vibrance / 100), float(d.saturation / 100), 0};
     return p;

@@ -59,7 +59,7 @@ void Viewport::setDocument(Document *d) {
 }
 // Rozmiar pełnego zdjęcia, także gdy na razie pokazujemy wersję połówkową: zoom się nie zmienia po doczytaniu.
 QSize Viewport::fullSize() const {
-    if (!m_doc) return {}; if (auto i = m_doc->image()) return QSize(i->width, i->height) * (i->half ? 2 : 1); return m_doc->preview().size();
+    if (!m_doc) return {}; if (auto i = m_doc->image()) return i->full; return m_doc->preview().size();
 }
 QRectF Viewport::imageRect() const { return QRectF(m_pos, QSizeF(fullSize()) * m_zoom); }
 void Viewport::layout() {

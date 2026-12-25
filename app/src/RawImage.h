@@ -8,6 +8,7 @@
 #include <vector>
 struct RawImage {
     int width = 0, height = 0;
+    QSize full;                    // wymiary pełnego zdjęcia, także gdy wczytano połówkę
     std::vector<uint16_t> px;      // RGBA, half float, liniowe RGB aparatu
     CameraColor color;
     QString camera, info;
