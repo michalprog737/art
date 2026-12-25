@@ -14,7 +14,7 @@
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv); app.setApplicationName("Lico"); app.setOrganizationName("Lico"); app.setApplicationVersion("0.1");
     QCommandLineParser cl; cl.addHelpOption(); cl.addPositionalArgument("plik", "Zdjęcie RAW");
-    QCommandLineOption ex("export", "Eksport bez okna", "plik"), sh("screenshot", "Zrzut okna i wyjście", "plik"), st("set", "Ustawienie, np. exposure=1", "nazwa=wartość"), tb("tab", "Karta na zrzucie: browse, develop, edit", "karta", "develop"); cl.addOptions({ex, sh, st, tb}); cl.process(app);
+    QCommandLineOption ex("export", "Eksport bez okna", "plik"), sh("screenshot", "Zrzut okna i wyjście", "plik"), st("set", "Ustawienie, np. exposure=1", "nazwa=wartość"), tb("tab", "Karta na zrzucie: browse, develop, retouch, db, edit", "karta", "develop"); cl.addOptions({ex, sh, st, tb}); cl.process(app);
     const QString file = cl.positionalArguments().value(0);
     if (cl.isSet(ex)) {
         QString e; auto im = RawLoader::load(file, false, &e); if (!im) { qCritical("%s", qPrintable(e)); return 1; }

@@ -41,6 +41,11 @@ class Document : public QObject {
     Q_PROPERTY(QString layerName READ layerName NOTIFY paramsChanged)
     Q_PROPERTY(bool hasMask READ hasMask NOTIFY paramsChanged)
     Q_PROPERTY(bool dbPainted READ dbPainted NOTIFY paramsChanged)
+    Q_PROPERTY(bool retouchOn READ retouchOn WRITE setRetouchOn NOTIFY paramsChanged)
+    Q_PROPERTY(bool retouchUsed READ retouchUsed NOTIFY paramsChanged)
+    Q_PROPERTY(int sourceMode READ sourceMode NOTIFY sourceChanged) // 0 automatyczne, 1 wskazany punkt, 2 stałe przesunięcie
+    Q_PROPERTY(QPointF source READ source NOTIFY sourceChanged)     // tryb 1: punkt; w pozostałych: przesunięcie (ułamki zdjęcia)
+    Q_PROPERTY(bool healing READ healing NOTIFY sourceChanged)       // trwa pociągnięcie ze źródłem
     Q_PROPERTY(QStringList modeNames READ modeNames CONSTANT)
     Q_PROPERTY(QStringList typeNames READ typeNames CONSTANT)
     Q_PROPERTY(QStringList history READ history NOTIFY historyChanged)
@@ -107,23 +112,36 @@ public:
     Q_INVOKABLE bool dbHasMask(int i) const { return i >= 0 && i < 4 && m_ed.db.mask[i]; }
     Q_INVOKABLE void clearDb(int level);
     Q_INVOKABLE void resetDbCurve(int i);
-    std::shared_ptr<const DbStack> dbStack() const { return m_dbs; }
-    // cel: -1 maska warstwy, 0..2 makro (rozjaśnianie, przyciemnianie, gumka), 3..5 mikro; promień w pikselach zdjęcia
+    const Prepared &prepared() const { return m_prep; }
+    std::shared_ptr<const FsMap> fsForView(); // warstwy tonu i faktury do podglądu, także gdy nic nie zamalowano
+    // retusz: parametry klucze "R.radius", "R.smooth", "R.strength"
+    bool retouchOn() const { return m_ed.rt.on; }
+    void setRetouchOn(bool on);
+    bool retouchUsed() const { return m_ed.rt.used(); }
+    Q_INVOKABLE void clearRetouch();
+    int sourceMode() const { return m_srcMode; }
+    QPointF source() const;
+    bool healing() const { return m_live && m_live->type != Spot::Erase; }
+    void pickSource(QPointF uv);
+    Q_INVOKABLE void clearSource();
+    Q_INVOKABLE void askSource();
+    // cel: -1 maska warstwy, 0..2 makro (rozjaśnianie, przyciemnianie, gumka), 3..5 mikro, 10..14 retusz (korekta, klon, ton, faktura, gumka); promień w pikselach zdjęcia
     bool beginStroke(QPointF uv, BrushSet b, double pressure = 1, int target = -1);
     void strokeTo(QPointF uv, double pressure = 1);
     void endStroke();
-    bool stroking() const { return !m_strokes.empty(); }
+    bool stroking() const { return !m_strokes.empty() || m_live; }
+    bool settled() const { return !m_fsBusy && !m_pc.stale; } // podgląd nie czeka już na mapę tonu liczoną w tle
     void flush() { m_io.waitForDone(); } // czeka na zapis ustawień
 signals:
-    void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged(); void activeChanged(); void historyChanged();
+    void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged(); void activeChanged(); void historyChanged(); void sourceChanged();
     void saved(const QString &path); // zmieniły się ustawienia lub miniatura
     void message(const QString &text);
 private:
     friend class LayerModel;
     struct Step { Edit e; QString label; };
-    MaskPtr *maskAt(int t) { if (t >= 0) return &m_ed.db.mask[t]; auto *l = layer(); return l ? &l->mask : nullptr; }
+    MaskPtr *maskAt(int t) { if (t == 12) return &m_ed.rt.tone; if (t >= 0) return &m_ed.db.mask[t]; auto *l = layer(); return l ? &l->mask : nullptr; }
     std::pair<Layer::Curve *, bool> curveSlot(int c); // krzywa i czy należy do warstwy
-    void rebuildDb();
+    void rebuild(); void startFs(); void applySpot(); void beginSpot(Spot::Type t, QPointF uv, const BrushSet &b, double pressure);
     Layer *layer() { const int i = indexOf(m_active); return i < 0 ? nullptr : &m_ed.layers[i]; }
     const Layer *layer() const { return const_cast<Document *>(this)->layer(); }
     int indexOf(const QString &id) const { for (size_t i = 0; i < m_ed.layers.size(); i++) if (m_ed.layers[i].id == id) return int(i); return -1; }
@@ -131,7 +149,7 @@ private:
     double *slot(const QString &n); void touchLayer(); void changed(); void updateHistogram(); void jobs(int d); void saveSidecar(); void updateThumb();
     void setEdit(const Edit &e); void setMask(MaskPtr m, const QString &label); void loaded(RawPtr img, const QString &err);
     QString m_path, m_name, m_active, m_label; RawPtr m_img; QImage m_preview; Edit m_ed; Develop m_def; std::vector<Step> m_hist; int m_pos = -1, m_rev = 0, m_jobs = 0, m_gen = 0;
-    struct Active { int target; std::unique_ptr<Stroke> s; }; std::vector<Active> m_strokes; QString m_strokeLabel; std::shared_ptr<const DbStack> m_dbs; DbCache m_dbc; LayerModel *m_layers;
+    struct Active { int target; std::unique_ptr<Stroke> s; }; std::vector<Active> m_strokes; QString m_strokeLabel; Prepared m_prep; PrepCache m_pc; std::shared_ptr<Spot> m_live; RetouchedPtr m_before; bool m_auto = false, m_dirty = false, m_fsBusy = false; int m_srcMode = 0; QPointF m_src; QTimer m_st; LayerModel *m_layers;
     std::shared_ptr<std::atomic<int>> m_want = std::make_shared<std::atomic<int>>(0), m_save = std::make_shared<std::atomic<int>>(0);
-    QVariantList m_histo; QTimer m_ht, m_tt; QThreadPool m_pool, m_io;
+    QVariantList m_histo; QTimer m_ht, m_tt; QThreadPool m_pool, m_io, m_fsPool;
 };

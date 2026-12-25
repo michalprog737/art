@@ -18,17 +18,18 @@ QVariant LayerModel::data(const QModelIndex &i, int role) const {
 // ——— dokument ———
 Document::Document(QObject *p) : QObject(p), m_layers(new LayerModel(this)) {
     m_pool.setMaxThreadCount(1); // jedno zdjęcie naraz: pełne a7R II to ok. 1 GB w szczycie
-    m_io.setMaxThreadCount(1);   // zapisy zawsze w kolejności
+    m_fsPool.setMaxThreadCount(1); m_pc.defer = true; m_io.setMaxThreadCount(1);   // zapisy zawsze w kolejności
     m_ht.setSingleShot(true); m_ht.setInterval(40); connect(&m_ht, &QTimer::timeout, this, &Document::updateHistogram);
+    m_st.setSingleShot(true); m_st.setInterval(0); connect(&m_st, &QTimer::timeout, this, &Document::applySpot); // najwyżej raz na obieg zdarzeń
     m_tt.setSingleShot(true); m_tt.setInterval(500); connect(&m_tt, &QTimer::timeout, this, &Document::updateThumb);
 }
-Document::~Document() { endStroke(); if (m_tt.isActive()) updateThumb(); ++*m_want; m_pool.waitForDone(); m_io.waitForDone(); }
+Document::~Document() { endStroke(); if (m_tt.isActive()) updateThumb(); ++*m_want; m_pool.waitForDone(); m_fsPool.waitForDone(); m_io.waitForDone(); }
 void Document::jobs(int d) { m_jobs += d; emit busyChanged(); }
 void Document::open(const QUrl &url) {
     endStroke(); if (m_tt.isActive()) { m_tt.stop(); updateThumb(); }
     m_io.waitForDone(); // to samo zdjęcie mogło być właśnie zapisywane
     m_path = url.isLocalFile() ? url.toLocalFile() : url.toString(); m_name = QFileInfo(m_path).fileName();
-    m_img.reset(); m_preview = {}; m_hist.clear(); m_pos = -1; m_histo.clear(); m_label.clear(); setEdit({}); m_layers->m_thumbs.clear();
+    m_img.reset(); m_pc = {}; m_pc.defer = true; m_srcMode = 0; m_src = {}; emit sourceChanged(); m_preview = {}; m_hist.clear(); m_pos = -1; m_histo.clear(); m_label.clear(); setEdit({}); m_layers->m_thumbs.clear();
     const int gen = m_gen = ++*m_want; const QString path = m_path; auto want = m_want; QPointer<Document> self(this);
     emit imageChanged(); emit paramsChanged(); emit histogramChanged(); emit historyChanged(); jobs(1);
     m_pool.start([=] {
@@ -45,25 +46,31 @@ void Document::open(const QUrl &url) {
 }
 void Document::loaded(RawPtr img, const QString &err) {
     if (!img) { emit message(QStringLiteral("Nie można otworzyć %1: %2").arg(m_name, err)); return; }
-    const bool first = !m_img; m_img = img; m_dbc = {}; m_preview = {};
+    const bool first = !m_img; endStroke(); m_img = img; m_pc = {}; m_pc.defer = true; m_preview = {};
     if (first) { m_def = Develop::defaults(img->color); Edit e = Sidecar::load(m_path).edit(m_path, m_def); const QSize s = Mask::sizeFor(img->full); for (auto *m : e.masks()) if (QSize((*m)->w, (*m)->h) != s) *m = (*m)->resized(s);
         setEdit(e); m_hist = {{m_ed, QStringLiteral("Otwarcie")}}; m_pos = 0; emit historyChanged(); }
-    rebuildDb(); emit imageChanged(); changed();
+    rebuild(); emit imageChanged(); changed();
 }
 // Podmienia cały stan i pilnuje, żeby lista i wybrana warstwa do niego pasowały.
 void Document::setEdit(const Edit &e) {
     const bool same = e.layers.size() == m_ed.layers.size() && std::equal(e.layers.begin(), e.layers.end(), m_ed.layers.begin(), [](auto &a, auto &b) { return a.id == b.id; });
     if (same) { m_ed = e; if (!e.layers.empty()) emit m_layers->dataChanged(m_layers->index(0), m_layers->index(int(e.layers.size()) - 1)); }
     else { m_layers->beginResetModel(); m_ed = e; m_layers->endResetModel(); }
-    rebuildDb();
+    rebuild();
     if (indexOf(m_active) < 0) { m_active = m_ed.layers.empty() ? QString() : m_ed.layers.back().id; emit activeChanged(); }
 }
-void Document::rebuildDb() { m_dbs = m_img && m_ed.db.painted() ? std::make_shared<const DbStack>(DbStack::build(m_ed.db, *m_img, &m_dbc)) : nullptr; }
+void Document::rebuild() { m_prep = m_img ? Prepared::build(*m_img, m_ed, &m_pc) : Prepared(); if (m_pc.stale) startFs(); }
+// Mapa tonu to ok. 0,2 s liczenia: robimy ją w tle, a do tego czasu pokazujemy poprzednią. Suwaki nie czekają.
+void Document::startFs() {
+    if (m_fsBusy || !m_img) return; m_fsBusy = true; m_pc.stale = false; auto img = m_img; auto rt = m_prep.rt; const double a = m_ed.rt.radius, b = m_ed.rt.smooth; QPointer<Document> self(this);
+    m_fsPool.start([=] { auto m = std::make_shared<const FsMap>(FsMap::build(*img, rt.get(), a, b)); if (self) QMetaObject::invokeMethod(self.data(), [=] { self->m_fsBusy = false; if (self->m_img == img) { self->m_pc.setFs(m, rt, a, b); if (!self->m_live) self->rebuild(); } else self->rebuild(); self->changed(); }, Qt::QueuedConnection); });
+}
 void Document::changed() { ++m_rev; emit paramsChanged(); if (!m_ht.isActive()) m_ht.start(); }
 void Document::touchLayer() { const int r = activeRow(); if (r >= 0) emit m_layers->dataChanged(m_layers->index(r), m_layers->index(r)); }
 void Document::setActiveLayer(const QString &id) { if (id == m_active || indexOf(id) < 0) return; endStroke(); m_active = id; emit activeChanged(); changed(); }
 double *Document::slot(const QString &n) {
     if (n.startsWith(u"D.")) return m_ed.db.field(n);
+    if (n.startsWith(u"R.")) return m_ed.rt.field(n);
     if (!n.startsWith(u"L.")) return m_ed.dev.field(n);
     Layer *l = layer(); if (!l) return nullptr; if (n == u"L.op") return &l->op;
     bool ok; const int i = QStringView(n).mid(2).toInt(&ok); return ok && i >= 0 && i < Layer::VALUES ? &l->v[i] : nullptr;
@@ -72,16 +79,17 @@ double Document::param(const QString &n) const { auto *f = const_cast<Document *
 double Document::defaultParam(const QString &n) const {
     if (n.startsWith(u"L.")) { auto *l = layer(); return n == u"L.op" ? 100 : l ? Layer::defaultValue(l->type, QStringView(n).mid(2).toInt()) : 0; }
     if (n.startsWith(u"D.")) { DodgeBurn d; auto *f = d.field(n); return f ? *f : 0; }
+    if (n.startsWith(u"R.")) { Retouch d; auto *f = d.field(n); return f ? *f : 0; }
     Develop d = m_def; auto *f = d.field(n); return f ? *f : 0;
 }
 static QString labelFor(const QString &n) {
-    static const QHash<QString, QString> m{{"temp", "Temperatura"}, {"tint", "Tinta"}, {"exposure", "Ekspozycja"}, {"contrast", "Kontrast"}, {"highlights", QStringLiteral("Światła")}, {"shadows", "Cienie"}, {"whites", "Biele"}, {"blacks", "Czernie"}, {"vibrance", QStringLiteral("Jaskrawość")}, {"saturation", "Nasycenie"}, {"L.op", "Krycie"}, {"D.0", QStringLiteral("Siła: makro rozjaśnianie")}, {"D.1", QStringLiteral("Siła: makro przyciemnianie")}, {"D.2", QStringLiteral("Siła: mikro rozjaśnianie")}, {"D.3", QStringLiteral("Siła: mikro przyciemnianie")}, {"D.split", "Granica makro/mikro"}, {"D.protect", QStringLiteral("Ochrona bryły")}};
+    static const QHash<QString, QString> m{{"temp", "Temperatura"}, {"tint", "Tinta"}, {"exposure", "Ekspozycja"}, {"contrast", "Kontrast"}, {"highlights", QStringLiteral("Światła")}, {"shadows", "Cienie"}, {"whites", "Biele"}, {"blacks", "Czernie"}, {"vibrance", QStringLiteral("Jaskrawość")}, {"saturation", "Nasycenie"}, {"L.op", "Krycie"}, {"D.0", QStringLiteral("Siła: makro rozjaśnianie")}, {"D.1", QStringLiteral("Siła: makro przyciemnianie")}, {"D.2", QStringLiteral("Siła: mikro rozjaśnianie")}, {"D.3", QStringLiteral("Siła: mikro przyciemnianie")}, {"R.strength", QStringLiteral("Siła retuszu tonu")}, {"R.smooth", QStringLiteral("Wygładzenie tonu")}, {"R.radius", "Granica faktury"}, {"D.split", "Granica makro/mikro"}, {"D.protect", QStringLiteral("Ochrona bryły")}};
     return m.value(n);
 }
 void Document::setParam(const QString &n, double v) {
     auto *f = slot(n); if (!f || !m_img || !std::isfinite(v)) return;
-    if (n.startsWith(u"D.")) { auto r = DodgeBurn::range(n); v = std::clamp(v, r.first, r.second); } else if (n == u"L.op") v = std::clamp(v, 0., 100.); else if (n.startsWith(u"L.")) { auto r = Layer::range(layer()->type, QStringView(n).mid(2).toInt()); v = std::clamp(v, r.first, r.second); } else v = limitedParam(n, v);
-    if (*f == v) return; *f = v; m_label = labelFor(n); if (n == u"L.op") m_label += u": " + layerName(); else if (m_label.isEmpty()) m_label = layerName(); if (n == u"L.op") touchLayer(); if (n.startsWith(u"D.")) rebuildDb(); changed();
+    if (n.startsWith(u"D.")) { auto r = DodgeBurn::range(n); v = std::clamp(v, r.first, r.second); } else if (n.startsWith(u"R.")) { auto r = Retouch::range(n); v = std::clamp(v, r.first, r.second); } else if (n == u"L.op") v = std::clamp(v, 0., 100.); else if (n.startsWith(u"L.")) { auto r = Layer::range(layer()->type, QStringView(n).mid(2).toInt()); v = std::clamp(v, r.first, r.second); } else v = limitedParam(n, v);
+    if (*f == v) return; *f = v; m_label = labelFor(n); if (n == u"L.op") m_label += u": " + layerName(); else if (m_label.isEmpty()) m_label = layerName(); if (n == u"L.op") touchLayer(); if (n.startsWith(u"D.") || n.startsWith(u"R.")) rebuild(); changed();
 }
 void Document::commit(const QString &label) {
     if (!m_img || m_pos < 0 || m_hist[m_pos].e == m_ed) return;
@@ -113,22 +121,44 @@ QVariantList Document::curve(int c) const { QVariantList o; if (auto *k = const_
 void Document::setCurve(int c, const QVariantList &pts) {
     auto [k, mine] = curveSlot(c); if (!k) return; Layer::Curve q;
     for (auto &v : pts) { const QPointF p = v.toPointF(), n(std::clamp(p.x(), 0., 1.), std::clamp(p.y(), 0., 1.)); if (q.empty() || n.x() > q.back().x()) q.push_back(n); }
-    if (q.size() < 2 || q.size() > 32 || q == *k) return; *k = q; m_label = mine ? layerName() : QStringLiteral("Krzywa dodge & burn"); if (!mine) rebuildDb(); changed();
+    if (q.size() < 2 || q.size() > 32 || q == *k) return; *k = q; m_label = mine ? layerName() : QStringLiteral("Krzywa dodge & burn"); if (!mine) rebuild(); changed();
 }
 QVariantList Document::curveLine(int c, int n) const { QVariantList o; if (auto *k = const_cast<Document *>(this)->curveSlot(c).first) for (int i = 0; i < n; i++) o << curveAt(*k, i / float(n - 1)); return o; }
 // ——— dodge & burn ———
-void Document::setDbOn(int l, bool on) { auto &v = m_ed.db.on[l == 1]; if (!m_img || v == on) return; v = on; rebuildDb(); changed(); commit((on ? QStringLiteral("Włączenie: ") : QStringLiteral("Wyłączenie: ")) + (l == 1 ? QStringLiteral("mikro") : QStringLiteral("makro"))); }
-void Document::clearDb(int l) { if (!m_img || stroking()) return; const int i = l == 1 ? 2 : 0; if (!m_ed.db.mask[i] && !m_ed.db.mask[i + 1]) return; m_ed.db.mask[i].reset(); m_ed.db.mask[i + 1].reset(); rebuildDb(); changed(); commit(l == 1 ? QStringLiteral("Wyczyszczenie: mikro") : QStringLiteral("Wyczyszczenie: makro")); }
-void Document::resetDbCurve(int i) { if (!m_img || i < 0 || i > 3) return; m_ed.db.curve[i] = DodgeBurn::defaultCurve(i); rebuildDb(); changed(); commit(QStringLiteral("Zerowanie krzywej")); }
+void Document::setDbOn(int l, bool on) { auto &v = m_ed.db.on[l == 1]; if (!m_img || v == on) return; v = on; rebuild(); changed(); commit((on ? QStringLiteral("Włączenie: ") : QStringLiteral("Wyłączenie: ")) + (l == 1 ? QStringLiteral("mikro") : QStringLiteral("makro"))); }
+void Document::clearDb(int l) { if (!m_img || stroking()) return; const int i = l == 1 ? 2 : 0; if (!m_ed.db.mask[i] && !m_ed.db.mask[i + 1]) return; m_ed.db.mask[i].reset(); m_ed.db.mask[i + 1].reset(); rebuild(); changed(); commit(l == 1 ? QStringLiteral("Wyczyszczenie: mikro") : QStringLiteral("Wyczyszczenie: makro")); }
+void Document::resetDbCurve(int i) { if (!m_img || i < 0 || i > 3) return; m_ed.db.curve[i] = DodgeBurn::defaultCurve(i); rebuild(); changed(); commit(QStringLiteral("Zerowanie krzywej")); }
+// ——— retusz ———
+void Document::setRetouchOn(bool on) { if (!m_img || stroking() || m_ed.rt.on == on) return; m_ed.rt.on = on; rebuild(); changed(); commit(on ? QStringLiteral("Włączenie retuszu") : QStringLiteral("Wyłączenie retuszu")); }
+void Document::clearRetouch() { if (!m_img || stroking() || !m_ed.rt.used()) return; m_ed.rt.spots.clear(); m_ed.rt.tone.reset(); rebuild(); changed(); commit(QStringLiteral("Wyczyszczenie retuszu")); }
+std::shared_ptr<const FsMap> Document::fsForView() {
+    if (!m_img) return nullptr; if (!m_live && !m_pc.fresh(m_prep.rt, m_ed.rt)) startFs(); return m_pc.fs;
+}
+QPointF Document::source() const { if (!healing() || !m_img) return m_src; return {m_live->off.x() / m_img->full.width(), m_live->off.y() / m_img->full.height()}; }
+void Document::pickSource(QPointF uv) { if (!m_img || stroking() || uv.x() < 0 || uv.y() < 0 || uv.x() > 1 || uv.y() > 1) return; m_srcMode = 1; m_src = uv; emit sourceChanged(); }
+void Document::clearSource() { m_srcMode = 0; m_src = {}; emit sourceChanged(); }
+void Document::askSource() { if (!m_srcMode) emit message(QStringLiteral("Przytrzymaj Alt i kliknij miejsce, z którego pobrać skórę")); }
+void Document::beginSpot(Spot::Type t, QPointF uv, const BrushSet &b, double pr) {
+    const QSizeF F = m_img->full; auto s = std::make_shared<Spot>(); s->type = t; s->radius = b.radius; s->hardness = b.hardness; s->opacity = b.opacity; s->flow = b.flow; s->pressFlow = b.pressFlow; s->pressSize = b.pressSize; s->split = m_ed.rt.radius / 100 * std::max(F.width(), F.height());
+    s->pts.push_back({Spot::round1(uv.x() * F.width()), Spot::round1(uv.y() * F.height()), std::round(pr * 100) / 100}); m_auto = t != Spot::Erase && !m_srcMode;
+    if (m_auto) { if (!Heal::findSource(*m_img, m_prep.rt.get(), *s)) { emit message(QStringLiteral("Nie znalazłem podobnej skóry obok. Przytrzymaj Alt i wskaż źródło")); return; } }
+    else if (t != Spot::Erase) { if (m_srcMode == 1) { m_src -= uv; m_srcMode = 2; } s->off = {std::round(m_src.x() * F.width()), std::round(m_src.y() * F.height())}; }
+    m_before = m_prep.rt; m_live = s; m_ed.rt.spots.push_back(s); emit sourceChanged();
+}
+void Document::applySpot() { if (!m_live) return; m_dirty = false; m_ed.rt.spots.back() = std::make_shared<const Spot>(*m_live); m_prep.rt = Heal::apply(*m_img, m_before, *m_live); changed(); }
 // ——— maski ———
 void Document::setMask(MaskPtr m, const QString &label) { auto *l = layer(); if (!l) return; l->mask = m; touchLayer(); changed(); if (!label.isEmpty()) commit(label); }
 void Document::fillMask(bool white) { if (!layer() || !m_img || stroking()) return; setMask(white ? nullptr : std::make_shared<Mask>(Mask::sizeFor(m_img->full), 0), white ? QStringLiteral("Biała maska") : QStringLiteral("Czarna maska")); }
 void Document::invertMask() { auto *l = layer(); if (!l || !m_img || stroking()) return; setMask(l->mask ? l->mask->inverted() : std::make_shared<Mask>(Mask::sizeFor(m_img->full), 0), QStringLiteral("Odwrócenie maski")); }
 bool Document::beginStroke(QPointF uv, BrushSet b, double pr, int target) {
-    if (!m_img || stroking() || target > 5) return false; std::vector<int> to;
+    if (!m_img || stroking() || target > 14 || (target > 5 && target < 10)) return false; std::vector<int> to; int spot = -1;
     if (target < 0) {
         auto *l = layer(); if (!l) { emit message(QStringLiteral("Najpierw dodaj warstwę, której maskę chcesz malować")); return false; } if (!l->on) { emit message(QStringLiteral("Warstwa „%1” jest wyłączona").arg(l->name)); return false; }
         to = {-1}; m_strokeLabel = QStringLiteral("Pędzel: ") + l->name;
+    } else if (target >= 10) {
+        static const QString L[] = {QStringLiteral("Korekta skóry"), QStringLiteral("Klonowanie"), QStringLiteral("Retusz tonu"), QStringLiteral("Retusz faktury"), QStringLiteral("Gumka: retusz")}; if (!m_ed.rt.on) { emit message(QStringLiteral("Retusz jest wyłączony")); return false; }
+        if (target == 11 && !m_srcMode) { askSource(); return false; } b.hide = target == 14; if (target == 12 || (target == 14 && m_ed.rt.tone)) to = {12}; if (target != 12 && (target != 14 || !m_ed.rt.spots.empty())) spot = target == 10 ? Spot::Heal : target == 11 ? Spot::Clone : target == 13 ? Spot::Texture : Spot::Erase;
+        if (to.empty() && spot < 0) return false; m_strokeLabel = L[target - 10]; if (spot >= 0) { beginSpot(Spot::Type(spot), uv, b, pr); if (!m_live) return false; m_dirty = true; m_st.start(); }
     } else {
         const int lev = target / 3, tool = target % 3; const QString n = lev ? QStringLiteral("mikro") : QStringLiteral("makro"); if (!m_ed.db.on[lev]) { emit message(QStringLiteral("Poziom %1 jest wyłączony").arg(n)); return false; }
         b.hide = tool == 2; if (tool < 2) to = {lev * 2 + tool}; else for (int i : {lev * 2, lev * 2 + 1}) if (m_ed.db.mask[i]) to.push_back(i); // gumka czyści tylko bieżący poziom
@@ -138,8 +168,18 @@ bool Document::beginStroke(QPointF uv, BrushSet b, double pr, int target) {
         MaskPtr k = *m ? *m : std::make_shared<Mask>(Mask::sizeFor(m_img->full), t < 0 && b.hide ? 65535 : 0); BrushSet c = b; c.radius *= double(k->w) / m_img->full.width(); m_strokes.push_back({t, std::make_unique<Stroke>(k, c)}); }
     strokeTo(uv, pr); return true;
 }
-void Document::strokeTo(QPointF uv, double pr) { bool db = false; for (auto &a : m_strokes) { MaskPtr *m = maskAt(a.target); if (!m) continue; const auto k = a.s->mask(); a.s->to({uv.x() * k->w, uv.y() * k->h}, pr); *m = a.s->mask(); db |= a.target >= 0; } if (m_strokes.empty()) return; if (db) rebuildDb(); changed(); }
-void Document::endStroke() { if (m_strokes.empty()) return; m_strokes.clear(); touchLayer(); commit(m_strokeLabel); }
+void Document::strokeTo(QPointF uv, double pr) {
+    if (m_live) { const std::array<double, 3> p{Spot::round1(uv.x() * m_img->full.width()), Spot::round1(uv.y() * m_img->full.height()), std::round(pr * 100) / 100}; auto &q = m_live->pts.back(); if (std::hypot(p[0] - q[0], p[1] - q[1]) >= std::max(1., m_live->radius * .05)) { m_live->pts.push_back(p); m_dirty = true; if (!m_st.isActive()) m_st.start(); } }
+    if (m_strokes.empty()) return; bool pre = false; for (auto &a : m_strokes) { MaskPtr *m = maskAt(a.target); if (!m) continue; const auto k = a.s->mask(); a.s->to({uv.x() * k->w, uv.y() * k->h}, pr); *m = a.s->mask(); pre |= a.target >= 0; }
+    if (pre && m_live) { m_prep.tone = m_ed.rt.tone; } else if (pre) rebuild(); changed();
+}
+void Document::endStroke() {
+    if (!stroking()) return; m_st.stop();
+    if (m_live) { // po puszczeniu znamy cały kształt, więc źródło dobieramy jeszcze raz
+        if (m_auto && m_live->pts.size() > 1) { Spot s = *m_live; if (Heal::findSource(*m_img, m_before.get(), s) && s.off != m_live->off) { m_live->off = s.off; m_dirty = true; } }
+        if (m_dirty) applySpot(); m_pc.shots.push_back({m_ed.rt.spots, m_prep.rt}); m_live.reset(); m_before.reset(); emit sourceChanged(); rebuild(); changed(); }
+    m_strokes.clear(); touchLayer(); commit(m_strokeLabel);
+}
 // Ustawienia leżą obok zdjęcia (DSC1.ARW.lico, maski w DSC1.ARW.lico-maski); oryginał otwieramy wyłącznie do odczytu.
 void Document::saveSidecar() {
     const int n = ++*m_save; auto cur = m_save; Edit e = m_ed; const Develop def = m_def; const QString p = m_path; QPointer<Document> self(this);
@@ -151,10 +191,10 @@ void Document::saveSidecar() {
     });
     m_tt.start();
 }
-void Document::updateThumb() { if (!m_img) return; m_io.waitForDone(); if (m_ed != Edit(m_def)) Thumbs::put(m_path, Thumbs::render(*m_img, m_ed)); emit saved(m_path); }
+void Document::updateThumb() { if (!m_img) return; m_io.waitForDone(); if (m_ed != Edit(m_def)) Thumbs::put(m_path, Thumbs::render(*m_img, m_ed, settled() ? &m_prep : nullptr)); emit saved(m_path); }
 void Document::updateHistogram() {
     m_histo.clear(); if (m_img) {
-        const QImage im = Output::render(*m_img, m_ed, 320, m_dbs.get()); std::array<std::array<int, 64>, 3> h{};
+        const QImage im = Output::render(*m_img, m_ed, 320, &m_prep); std::array<std::array<int, 64>, 3> h{};
         for (int y = 0; y < im.height(); y++) { auto *s = reinterpret_cast<const uint16_t *>(im.constScanLine(y)); for (int x = 0; x < im.width(); x++) for (int c = 0; c < 3; c++) h[c][s[x * 4 + c] >> 10]++; }
         int mx = 1; for (auto &c : h) for (int i = 1; i < 63; i++) mx = std::max(mx, c[i]);
         for (auto &c : h) { QVariantList l; for (int v : c) l << std::pow(std::min(1.0, double(v) / mx), 0.6); m_histo << QVariant(l); }
@@ -166,6 +206,6 @@ void Document::exportTo(const QUrl &url, int side, int space, int q) {
     if (!fullLoaded()) { emit message(QStringLiteral("Poczekaj na wczytanie pełnej rozdzielczości")); return; }
     Output::Options o{url.toLocalFile(), side, Output::Space(std::clamp(space, 0, 2)), std::clamp(q, 1, 100)};
     if (QFileInfo(o.path) == QFileInfo(m_path)) { emit message(QStringLiteral("Wybierz inną nazwę: nie nadpisuję oryginału")); return; }
-    auto img = m_img; auto ed = m_ed; QPointer<Document> self(this); jobs(1);
-    m_pool.start([=] { const QString e = Output::save(*img, ed, o); if (self) QMetaObject::invokeMethod(self.data(), [=] { self->jobs(-1); emit self->message(e.isEmpty() ? QStringLiteral("Zapisano %1").arg(QFileInfo(o.path).fileName()) : e); }, Qt::QueuedConnection); });
+    endStroke(); auto img = m_img; auto ed = m_ed; auto prep = m_prep; const bool ok = settled(); QPointer<Document> self(this); jobs(1);
+    m_pool.start([=] { const QString e = Output::save(*img, ed, o, ok ? &prep : nullptr); if (self) QMetaObject::invokeMethod(self.data(), [=] { self->jobs(-1); emit self->message(e.isEmpty() ? QStringLiteral("Zapisano %1").arg(QFileInfo(o.path).fileName()) : e); }, Qt::QueuedConnection); });
 }

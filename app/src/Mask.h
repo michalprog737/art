@@ -29,6 +29,16 @@ public:
 };
 using MaskPtr = std::shared_ptr<const Mask>;
 struct BrushSet { double radius = 50, hardness = 0.3, opacity = 1, flow = 0.3; bool hide = false, pressFlow = true, pressSize = false; }; // promień w pikselach maski
+struct Dab { float x, y, r, a; };
+class DabPath { // równe odstępy śladów wzdłuż ruchu, niezależnie od liczby zdarzeń
+public:
+    explicit DabPath(const BrushSet &b) : m_b(b) {}
+    void to(QPointF p, double pressure, std::vector<Dab> &out);
+private:
+    BrushSet m_b; QPointF m_last; double m_lp = 1, m_rest = 0; bool m_down = false;
+};
+// Dokłada ślad do pokrycia c (szerokość w, wiersze y0..y1-1) w oknie zaczynającym się w (ox, oy).
+void stampDab(const Dab &d, float hardness, int ox, int oy, int w, int y0, int y1, float *c);
 // Jedno pociągnięcie: przepływ sumuje się do krycia, jak w Photoshopie.
 class Stroke {
 public:
@@ -36,8 +46,7 @@ public:
     void to(QPointF p, double pressure = 1); // piksele maski
     MaskPtr mask() const { return m_cur; }
 private:
-    struct Dab { float x, y, r, a; };
     void apply(const std::vector<Dab> &d);
-    MaskPtr m_start, m_cur; BrushSet m_b; QPointF m_last; double m_lp = 1, m_rest = 0; bool m_down = false;
+    MaskPtr m_start, m_cur; BrushSet m_b; DabPath m_path;
     std::vector<std::unique_ptr<float[]>> m_cov;
 };

@@ -1,10 +1,11 @@
 # Lico
 
-Program do obróbki portretów RAW (Sony a6300, a7R II). Gotowe: odczyt RAW, podgląd na GPU, wywołanie i eksport (etap 1), eksplorator (etap 2), warstwy z maskami i historia (etap 3), dodge & burn makro/mikro i nacisk pióra (etap 4).
+Program do obróbki portretów RAW (Sony a6300, a7R II). Gotowe: odczyt RAW, podgląd na GPU, wywołanie i eksport (etap 1), eksplorator (etap 2), warstwy z maskami i historia (etap 3), dodge & burn makro/mikro i nacisk pióra (etap 4), retusz i separacja częstotliwości (etap 5).
 
-**Potok:** RAW → retusz → dodge & burn → wywołanie → warstwy → eksport. Działa wszystko poza retuszem.
+**Potok:** RAW → retusz → dodge & burn → wywołanie → warstwy → eksport.
 
 - `shaders/develop_math.glsl` i `layers_math.glsl`: wzory wywołania i warstw, wspólne dla GPU (podgląd) i C++ (eksport).
+- `src/Retouch.*`: korekta, klonowanie i faktura to lista pociągnięć odtwarzana z oryginału, wynik leży w kaflach. Ton to maska i mapa EV z wygładzania bilateralnego, więc pory zachowują kontrast, a kontury się nie rozlewają.
 - `src/DodgeBurn.*`: dwa niezależne poziomy. Makro liczy EV z wygładzonej jasności (faktura bez zmian), mikro odejmuje swoją rozmytą część (bryła bez zmian).
 - `src/`: odczyt RAW, kolor, eksport, okno. `qml/`: interfejs. `tests/`: testy i generator sztucznego RAW.
 - Ustawienia i oceny zapisują się obok zdjęcia jako `NAZWA.ARW.lico`. Maski leżą w `NAZWA.ARW.lico-maski`. Oryginał nigdy nie jest zmieniany.

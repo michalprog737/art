@@ -13,7 +13,7 @@ static QString cacheDir() { static const QString d = [] { const QString p = QSta
 static QString cacheFile(const QString &photo, const QString &key) { const QFileInfo f(photo); const QString s = QStringLiteral("3|%1|%2|%3|%4").arg(f.absoluteFilePath()).arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch()).arg(key); return cacheDir() + u'/' + QString::fromLatin1(QCryptographicHash::hash(s.toUtf8(), QCryptographicHash::Sha1).toHex()) + QStringLiteral(".jpg"); }
 static void store(const QString &file, const QImage &im) { QSaveFile f(file); if (f.open(QIODevice::WriteOnly) && im.save(&f, "JPG", 88)) f.commit(); }
 QString url(const QString &photo, const QString &key) { return QStringLiteral("image://thumb/%1/%2").arg(QString::fromLatin1(photo.toUtf8().toHex()), key); }
-QImage render(const RawImage &im, const Edit &e) { return Output::toSrgb(Output::render(im, e, SIDE * 3).scaled(SIDE, SIDE, Qt::KeepAspectRatio, Qt::SmoothTransformation)); }
+QImage render(const RawImage &im, const Edit &e, const Prepared *prep) { return Output::toSrgb(Output::render(im, e, SIDE * 3, prep).scaled(SIDE, SIDE, Qt::KeepAspectRatio, Qt::SmoothTransformation)); }
 void put(const QString &photo, const QImage &im) { store(cacheFile(photo, Sidecar::load(photo).developKey()), im); }
 QImage get(const QString &photo, const std::atomic<bool> *stop) {
     const Sidecar s = Sidecar::load(photo); const QString file = cacheFile(photo, s.developKey());

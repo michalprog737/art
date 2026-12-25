@@ -55,14 +55,15 @@ Display display(const QByteArray &icc) {
     }
     if (a) cmsCloseProfile(a); if (b) cmsCloseProfile(b); if (!d.matrix) d.lut = displayLut(icc); return d;
 }
-QImage render(const RawImage &im, const Edit &e, int maxSide, const DbStack *pre) {
+QImage render(const RawImage &im, const Edit &e, int maxSide, const Prepared *pre) {
     const int step = maxSide > 0 ? std::max(1, std::max(im.width, im.height) / maxSide) : 1, w = im.width / step, h = im.height / step;
     QImage o(w, h, QImage::Format_RGBX64); if (o.isNull()) return o;
-    const auto p = Color::params(im.color, e.dev); const LayerStack ls = LayerStack::build(e.layers); const DbStack own = pre ? DbStack() : DbStack::build(e.db, im); const DbStack &db = pre ? *pre : own; uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
+    const auto p = Color::params(im.color, e.dev); const LayerStack ls = LayerStack::build(e.layers); const Prepared own = pre ? *pre : Prepared::build(im, e); const DbStack *db = own.db && own.db->on ? own.db.get() : nullptr; const Retouched *rt = own.rt.get(); const FsMap *fs = own.fs.get(); uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
     std::vector<float> f(65536); for (int i = 0; i < 65536; i++) { qfloat16 q; uint16_t u = i; memcpy(&q, &u, 2); f[i] = q; }
-    parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<float> tmp, gain(w, 1.f); for (int y = a; y < b; y++) { auto *q = reinterpret_cast<uint16_t *>(bits + bpl * y); const uint16_t *s = &im.px[size_t(y) * step * im.width * 4];
-        for (int x = 0; x < w; x++, s += step * 4) r[x] = {f[s[0]], f[s[1]], f[s[2]]};
-        if (db.on) db.row(y, w, h, r.data(), p, gain.data(), tmp);
+    parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<glsl::vec3> dl(fs ? w : 0); std::vector<float> tmp, tm(fs ? w : 0), gain(w, 1.f); for (int y = a; y < b; y++) { auto *q = reinterpret_cast<uint16_t *>(bits + bpl * y); const uint16_t *s = &im.px[size_t(y) * step * im.width * 4];
+        for (int x = 0; x < w; x++, s += step * 4) { const uint16_t *z = rt ? rt->px(im, x * step, y * step) : s; r[x] = {f[z[0]], f[z[1]], f[z[2]]}; }
+        if (fs) { fs->row(y, w, h, dl.data()); own.tone->row(y, w, h, tm.data()); for (int x = 0; x < w; x++) r[x] = glsl::toneMix(r[x], dl[x], tm[x] * own.strength); }
+        if (db) db->row(y, w, h, r.data(), p, gain.data(), tmp);
         for (int x = 0; x < w; x++) r[x] = glsl::developPixel(r[x], gain[x], p);
         ls.apply(y, w, h, r.data(), tmp);
         for (int x = 0; x < w; x++, q += 4) { const auto &v = r[x]; q[0] = uint16_t(v.x * 65535 + .5f); q[1] = uint16_t(v.y * 65535 + .5f); q[2] = uint16_t(v.z * 65535 + .5f); q[3] = 65535; } } });
@@ -87,8 +88,8 @@ static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &pa
     for (int y = 0; y < h && ok; y++) { auto *s = reinterpret_cast<const uint16_t *>(im.constScanLine(y)); for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) row[x * 3 + c] = s[x * 4 + c]; ok = TIFFWriteScanline(t, row.data(), y) == 1; }
     ok = TIFFFlush(t) && ok; TIFFClose(t); return ok;
 }
-QString save(const RawImage &im, const Edit &e, const Options &o) {
-    QImage r = render(im, e); if (r.isNull()) return QStringLiteral("Za mało pamięci");
+QString save(const RawImage &im, const Edit &e, const Options &o, const Prepared *prep) {
+    QImage r = render(im, e, 0, prep); if (r.isNull()) return QStringLiteral("Za mało pamięci");
     if (o.longSide > 0 && std::max(r.width(), r.height()) > o.longSide) r = r.scaled(o.longSide, o.longSide, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX64);
     const QByteArray icc = iccProfile(o.space); Xf x(icc, TYPE_RGBA_16, TYPE_RGBA_16); if (!x.t) return QStringLiteral("Błąd profilu kolorów");
     uchar *b = r.bits(); const auto bpl = r.bytesPerLine(); const int w = r.width();

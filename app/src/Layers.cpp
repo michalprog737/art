@@ -26,6 +26,23 @@ DodgeBurn DodgeBurn::fromJson(const QJsonObject &o, const QHash<QString, MaskPtr
     DodgeBurn d; if (o.isEmpty()) return d; const auto m = o["masks"].toArray(), s = o["strength"].toArray(); for (int i = 0; i < 4; i++) { d.mask[i] = masks.value(m.at(i).toString()); d.strength[i] = std::clamp(s.at(i).toDouble(100), 0., 200.); }
     readCurves(o["curves"].toArray(), d.curve); d.on = {o["macro"].toBool(true), o["micro"].toBool(true)}; d.split = std::clamp(o["split"].toDouble(2.5), .8, 8.); d.protect = std::clamp(o["protect"].toDouble(100), 0., 100.); return d;
 }
+QJsonObject Spot::json() const {
+    QStringList p; for (auto &q : pts) p << QString::number(q[0], 'f', 1) << QString::number(q[1], 'f', 1) << QString::number(q[2], 'f', 2); // jeden napis: plik zostaje mały
+    return {{"type", int(type)}, {"radius", radius}, {"hardness", hardness}, {"opacity", opacity}, {"flow", flow}, {"split", split}, {"pressFlow", pressFlow}, {"pressSize", pressSize}, {"dx", off.x()}, {"dy", off.y()}, {"path", p.join(u' ')}};
+}
+SpotPtr Spot::fromJson(const QJsonObject &o) {
+    auto s = std::make_shared<Spot>(); auto num = [&](const char *k, double d, double a, double b) { const double v = o[QLatin1String(k)].toDouble(d); return std::isfinite(v) ? std::clamp(v, a, b) : d; };
+    s->type = Type(std::clamp(o["type"].toInt(), 0, 3)); s->radius = num("radius", 30, .5, 4000); s->hardness = num("hardness", .5, 0, 1); s->opacity = num("opacity", 1, 0, 1); s->flow = num("flow", 1, 0, 1); s->split = num("split", 7, .5, 200); s->pressFlow = o["pressFlow"].toBool(true); s->pressSize = o["pressSize"].toBool(); s->off = {num("dx", 0, -20000, 20000), num("dy", 0, -20000, 20000)};
+    const auto p = o["path"].toString().split(u' ', Qt::SkipEmptyParts); for (int i = 0; i + 2 < p.size(); i += 3) { std::array<double, 3> q{p[i].toDouble(), p[i + 1].toDouble(), p[i + 2].toDouble()}; if (std::abs(q[0]) < 30000 && std::abs(q[1]) < 30000 && q[2] >= 0 && q[2] <= 1) s->pts.push_back(q); }
+    return s->pts.empty() ? nullptr : s;
+}
+QJsonObject Retouch::json() const {
+    if (*this == Retouch()) return {}; QJsonArray a; for (auto &s : spots) a << s->json(); return {{"on", on}, {"radius", radius}, {"smooth", smooth}, {"strength", strength}, {"tone", tone ? tone->uid : QString()}, {"spots", a}};
+}
+Retouch Retouch::fromJson(const QJsonObject &o, const QHash<QString, MaskPtr> &masks) {
+    Retouch r; if (o.isEmpty()) return r; r.on = o["on"].toBool(true); r.tone = masks.value(o["tone"].toString()); for (auto *n : {"radius", "smooth", "strength"}) { const QString k = QStringLiteral("R.") + QLatin1String(n); const auto l = range(k); double *f = r.field(k); *f = std::clamp(o[QLatin1String(n)].toDouble(*f), l.first, l.second); }
+    for (const auto &s : o["spots"].toArray()) if (auto p = Spot::fromJson(s.toObject())) r.spots.push_back(p); return r;
+}
 QJsonObject Layer::json() const {
     QJsonObject o{{"id", id}, {"name", name}, {"type", QLatin1String(TYPE_KEYS[type])}, {"on", on}, {"opacity", op}, {"mode", mode}}; if (mask) o["mask"] = mask->uid;
     if (type == Curves) o["curves"] = curvesJson(curve);

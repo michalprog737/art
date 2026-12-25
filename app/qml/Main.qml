@@ -10,18 +10,18 @@ ApplicationWindow {
     property bool clean: false
     readonly property bool developing: mode !== "browse" // zdjęcie na ekranie
     // obliczenia zawsze biegną: retusz, dodge & burn, wywołanie, edycja (warstwy)
-    readonly property var tabs: [["browse", "Przeglądaj", true], ["develop", "Wywołaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", true], ["edit", "Edycja", true]]
+    readonly property var tabs: [["browse", "Przeglądaj"], ["develop", "Wywołaj"], ["retouch", "Retuszuj"], ["db", "Dodge & burn"], ["edit", "Edycja"]]
     function go(m) {
         if (m !== "browse" && lib.currentRow >= 0) load(lib.currentRow)
-        if (m !== mode) { view.helper = 0; view.maskView = 0; if (m === "db") tools.painting = true }
+        if (m !== mode) { view.helper = 0; view.maskView = 0; view.fsView = 0; if (m === "db" || m === "retouch") tools.painting = true }
         mode = m; if (m === "browse") { browser.focusGrid(); Qt.callLater(browser.showCurrent) } else { view.forceActiveFocus(); Qt.callLater(strip.showCurrent) }
     }
     function load(row) { const u = lib.urlAt(row); if (u.toString() && !((doc.ready || doc.busy) && lib.pathAt(row) === doc.path)) doc.open(u) }
     function openRow(row) { lib.click(row, 0); go("develop") }
-    readonly property bool painting: mode === "edit" || mode === "db"
+    readonly property bool painting: mode === "edit" || mode === "db" || mode === "retouch"
     // każdy poziom i maski warstw pamiętają własny pędzel; rozmiar jako część dłuższego boku zdjęcia
-    property var brushes: ({ edit: [400, 0.2, 1, 0.3], macro: [900, 0, 1, 0.02], micro: [70, 0.1, 1, 0.03] })
-    readonly property string brushKey: mode === "db" ? (dbPanel.level ? "micro" : "macro") : "edit"
+    property var brushes: ({ edit: [400, 0.2, 1, 0.3], macro: [900, 0, 1, 0.02], micro: [70, 0.1, 1, 0.03], rt0: [60, 0.5, 1, 1], rt1: [120, 0.3, 1, 1], rt2: [260, 0.1, 1, 0.25], rt3: [120, 0.3, 1, 0.6], rt4: [120, 0.3, 1, 1] })
+    readonly property string brushKey: mode === "db" ? (dbPanel.level ? "micro" : "macro") : mode === "retouch" ? "rt" + rtPanel.tool : "edit"
     property string brushNow: "edit"
     onBrushKeyChanged: { brushes[brushNow] = [view.brushSize, view.brushHardness, view.brushOpacity, view.brushFlow]; const b = brushes[brushKey]; brushNow = brushKey; view.brushSize = b[0]; view.brushHardness = b[1]; view.brushOpacity = b[2]; view.brushFlow = b[3] }
     function brushSize(k) { view.brushSize = Math.max(5, Math.min(3000, view.brushSize * k)) }
@@ -44,11 +44,18 @@ ApplicationWindow {
     Shortcut { sequence: "F11"; onActivated: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.developing; onActivated: win.clean = !win.clean }
     Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); enabled: !win.painting; onActivated: lib.rate(index) } }
-    // karty Edycja i Dodge & burn: skróty jak w Photoshopie
+    // karty z pędzlem: skróty jak w Photoshopie
     Instantiator { model: 10; delegate: Shortcut { required property int index; sequence: String(index); enabled: win.painting; onActivated: view.brushOpacity = index ? index / 10 : 1 } }
     component EditKey: Shortcut { enabled: win.mode === "edit" }
     component PaintKey: Shortcut { enabled: win.painting }
     component DbKey: Shortcut { enabled: win.mode === "db" }
+    component RtKey: Shortcut { enabled: win.mode === "retouch" }
+    RtKey { sequence: "J"; onActivated: rtPanel.tool = 0 }
+    RtKey { sequence: "S"; onActivated: rtPanel.tool = 1 }
+    RtKey { sequence: "T"; onActivated: rtPanel.tool = 2 }
+    RtKey { sequence: "R"; onActivated: rtPanel.tool = 3 }
+    RtKey { sequence: "E"; onActivated: rtPanel.tool = 4 }
+    RtKey { sequence: "V"; onActivated: view.fsView = (view.fsView + 1) % 3 }
     DbKey { sequence: "X"; onActivated: dbPanel.tool = dbPanel.tool === 0 ? 1 : 0 }
     DbKey { sequence: "E"; onActivated: dbPanel.tool = dbPanel.tool === 2 ? dbPanel.shown : 2 }
     DbKey { sequence: "M"; onActivated: dbPanel.level = 1 - dbPanel.level }
@@ -82,8 +89,8 @@ ApplicationWindow {
                 required property var modelData
                 readonly property bool on: win.mode === modelData[0]
                 objectName: "tab_" + modelData[0]; text: modelData[1]; width: tl.width + (win.width < 1200 ? 22 : 36); height: 52; focusPolicy: Qt.TabFocus
-                onClicked: modelData[2] ? win.go(modelData[0]) : toast.show(modelData[1] + ": w kolejnym etapie")
-                contentItem: Item { Text { id: tl; anchors.centerIn: parent; text: tab.text; font.pixelSize: 15; color: tab.on ? Theme.ink : !tab.modelData[2] ? "#666666" : tab.hovered ? Theme.ink : Theme.dim } }
+                onClicked: win.go(modelData[0])
+                contentItem: Item { Text { id: tl; anchors.centerIn: parent; text: tab.text; font.pixelSize: 15; color: tab.on || tab.hovered ? Theme.ink : Theme.dim } }
                 Rectangle { visible: tab.on || tab.visualFocus; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } width: tl.width; height: 2; color: Theme.accent }
             }
         }
@@ -91,13 +98,21 @@ ApplicationWindow {
     Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
         visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
-        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : -1; HoverHandler { id: vh } }
+        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : -1; HoverHandler { id: vh } }
         Rectangle { // obrys pędzla
             readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
             visible: view.brush && !view.panning && vh.hovered && doc.ready; parent: view; x: vh.point.position.x - d / 2; y: vh.point.position.y - d / 2; width: d; height: d; radius: d / 2; color: "transparent"; border.color: "#d0ffffff"
             Rectangle { anchors { fill: parent; margins: 1 } radius: width / 2; color: "transparent"; border.color: "#80000000" }
         }
-        BrushBar { id: tools; objectName: "tools"; view: view; visible: win.painting && doc.ready && !win.clean; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
+        Rectangle { // źródło retuszu: skąd pochodzi skóra pod pędzlem
+            readonly property rect img: view.zoom >= 0 && view.revision >= 0 ? view.photoRect() : Qt.rect(0, 0, 0, 0)
+            readonly property bool point: doc.sourceMode === 1 && !doc.healing
+            readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
+            objectName: "sourceMark"; visible: win.mode === "retouch" && rtPanel.usesSource && view.brush && !view.panning && doc.ready && (point || ((doc.sourceMode === 2 || doc.healing) && vh.hovered)); parent: view; width: d; height: d; radius: d / 2; color: "transparent"; border.color: Theme.accent
+            x: (point ? img.x + doc.source.x * img.width : vh.point.position.x + doc.source.x * img.width) - d / 2; y: (point ? img.y + doc.source.y * img.height : vh.point.position.y + doc.source.y * img.height) - d / 2
+            Rectangle { anchors.centerIn: parent; width: 9; height: 1; color: Theme.accent } Rectangle { anchors.centerIn: parent; width: 1; height: 9; color: Theme.accent }
+        }
+        BrushBar { id: tools; objectName: "tools"; view: view; visible: win.painting && doc.ready && !win.clean; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; rtTool: win.mode === "retouch" ? rtPanel.tool : -1; onRtPicked: t => rtPanel.tool = t; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
         Text { x: 14; y: 12; width: parent.width - 220; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 13; style: Text.Outline; styleColor: "#80000000" }
         Row {
             visible: doc.ready; anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 4 }
@@ -132,6 +147,7 @@ ApplicationWindow {
     }
     Item { id: side; visible: win.developing && !win.clean; width: 328; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right }
         DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc }
+        RetouchPanel { id: rtPanel; objectName: "rtPanel"; visible: win.mode === "retouch"; height: parent.height; document: doc; view: view }
         DbPanel { id: dbPanel; objectName: "dbPanel"; visible: win.mode === "db"; height: parent.height; document: doc; view: view }
         EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } } }
     DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }

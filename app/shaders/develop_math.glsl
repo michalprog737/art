@@ -19,6 +19,8 @@ FN float baseTone(float x, float peak) {
 FN float workLum(vec3 c, DevParams p) {
     return lum(vec3(p.m0.x * c.x + p.m0.y * c.y + p.m0.z * c.z, p.m1.x * c.x + p.m1.y * c.y + p.m1.z * c.z, p.m2.x * c.x + p.m2.y * c.y + p.m2.z * c.z));
 }
+// ——— retusz tonu ——— d: różnica w EV między wygładzonym a zwykłym tonem; faktura dostaje ten sam mnożnik co ton
+FN vec3 toneMix(vec3 c, vec3 d, float m) { return vec3(c.x * pow(2.0f, d.x * m), c.y * pow(2.0f, d.y * m), c.z * pow(2.0f, d.z * m)); }
 // ——— dodge & burn ——— jasność w skali krzywych: taka, jaką widać przy zerowej ekspozycji
 FN float dbTone(vec3 cam, DevParams p) { return baseTone(enc1(workLum(cam, p)), 1.0f); }
 // m: maski × siła (makro dodge, makro burn, mikro dodge, mikro burn); cl: krzywe dla jasności wygładzonej, cp: dla piksela

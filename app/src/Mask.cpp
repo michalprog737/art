@@ -47,14 +47,19 @@ QHash<QString, MaskPtr> Mask::load(const QString &photo) {
         if (!ok) break; o[id] = m; }
     return o;
 }
-Stroke::Stroke(MaskPtr s, const BrushSet &b) : m_start(s), m_cur(s), m_b(b), m_cov(s->t.size()) {}
-void Stroke::to(QPointF p, double pr) {
-    std::vector<Dab> d; auto add = [&](QPointF q, double z) { d.push_back({float(q.x()), float(q.y()), float(std::max(.5, m_b.radius * (m_b.pressSize ? std::clamp(z, .05, 1.) : 1))), float(std::clamp(m_b.flow * (m_b.pressFlow ? z : 1), 0., 1.))}); };
+void DabPath::to(QPointF p, double pr, std::vector<Dab> &d) {
+    auto add = [&](QPointF q, double z) { d.push_back({float(q.x()), float(q.y()), float(std::max(.5, m_b.radius * (m_b.pressSize ? std::clamp(z, .05, 1.) : 1))), float(std::clamp(m_b.flow * (m_b.pressFlow ? z : 1), 0., 1.))}); };
     const double step = std::max(.5, m_b.radius * (m_b.pressSize ? std::clamp(pr, .05, 1.) : 1) * .2);
     if (!m_down) { m_down = true; add(p, pr); m_rest = step; }
     else { const QPointF v = p - m_last; const double l = std::hypot(v.x(), v.y()); double s = m_rest; for (; s <= l; s += step) add(m_last + v * (s / l), m_lp + (pr - m_lp) * (s / l)); m_rest = s - l; }
-    m_last = p; m_lp = pr; if (!d.empty()) apply(d);
+    m_last = p; m_lp = pr;
 }
+void stampDab(const Dab &q, float hard, int ox, int oy, int w, int ya, int yb, float *c) {
+    const int x0 = std::max(0, int(std::floor(q.x - q.r - 1)) - ox), x1 = std::min(w, int(std::ceil(q.x + q.r + 1)) - ox + 1), y0 = std::max(ya, int(std::floor(q.y - q.r - 1)) - oy), y1 = std::min(yb, int(std::ceil(q.y + q.r + 1)) - oy + 1); const float in = std::min(q.r * hard, q.r - .7f), wd = q.r + .7f - in;
+    for (int y = y0; y < y1; y++) { const float dy = oy + y + .5f - q.y; for (int x = x0; x < x1; x++) { const float dx = ox + x + .5f - q.x, r = std::sqrt(dx * dx + dy * dy); const float t = std::clamp((r - in) / wd, 0.f, 1.f); if (t >= 1) continue; float &v = c[size_t(y) * w + x]; v += (1 - v) * q.a * (1 - t * t * (3 - 2 * t)); } }
+}
+Stroke::Stroke(MaskPtr s, const BrushSet &b) : m_start(s), m_cur(s), m_b(b), m_path(b), m_cov(s->t.size()) {}
+void Stroke::to(QPointF p, double pr) { std::vector<Dab> d; m_path.to(p, pr, d); if (!d.empty()) apply(d); }
 void Stroke::apply(const std::vector<Dab> &d) {
     constexpr int TS = Mask::TS; auto n = std::make_shared<Mask>(*m_cur); std::vector<int> todo;
     for (int i = 0; i < int(n->t.size()); i++) { const int x = i % n->cols * TS, y = i / n->cols * TS; for (auto &q : d) if (q.x + q.r + 1 >= x && q.x - q.r - 1 < x + TS && q.y + q.r + 1 >= y && q.y - q.r - 1 < y + TS) { todo.push_back(i); break; } }
@@ -62,8 +67,7 @@ void Stroke::apply(const std::vector<Dab> &d) {
     auto work = [&](int a, int b) { for (int k = a; k < b; k++) { const int i = todo[k], ox = i % n->cols * TS, oy = i / n->cols * TS; if (!m_cov[i]) m_cov[i] = std::make_unique<float[]>(TS * TS); float *c = m_cov[i].get();
         int X0 = TS, Y0 = TS, X1 = 0, Y1 = 0;
         for (auto &q : d) { const int x0 = std::max(0, int(std::floor(q.x - q.r - 1)) - ox), x1 = std::min(TS, int(std::ceil(q.x + q.r + 1)) - ox + 1), y0 = std::max(0, int(std::floor(q.y - q.r - 1)) - oy), y1 = std::min(TS, int(std::ceil(q.y + q.r + 1)) - oy + 1); if (x0 >= x1 || y0 >= y1) continue;
-            X0 = std::min(X0, x0); X1 = std::max(X1, x1); Y0 = std::min(Y0, y0); Y1 = std::max(Y1, y1); const float in = std::min(q.r * hard, q.r - .7f), wd = q.r + .7f - in;
-            for (int y = y0; y < y1; y++) { const float dy = oy + y + .5f - q.y; for (int x = x0; x < x1; x++) { const float dx = ox + x + .5f - q.x, r = std::sqrt(dx * dx + dy * dy); const float t = std::clamp((r - in) / wd, 0.f, 1.f); if (t >= 1) continue; float &v = c[y * TS + x]; v += (1 - v) * q.a * (1 - t * t * (3 - 2 * t)); } } }
+            X0 = std::min(X0, x0); X1 = std::max(X1, x1); Y0 = std::min(Y0, y0); Y1 = std::max(Y1, y1); stampDab(q, hard, ox, oy, TS, 0, TS, c); }
         if (X0 >= X1) continue;
         auto o = std::make_shared<Mask::Tile>(); const auto &cur = n->t[i], &st = m_start->t[i]; if (cur) memcpy(o->d, cur->d, sizeof o->d); else std::fill_n(o->d, TS * TS, n->base);
         for (int y = Y0; y < Y1; y++) for (int x = X0; x < X1; x++) { const int j = y * TS + x; const float s = st ? st->d[j] : m_start->base; o->d[j] = uint16_t(std::clamp(s + (target - s) * c[j] * op, 0.f, 65535.f) + .5f); }
