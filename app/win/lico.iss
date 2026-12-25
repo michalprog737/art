@@ -1,8 +1,8 @@
-; Instalator Inno Setup: ISCC /DVer=0.9 /DSrc=<folder z Lico.exe> /DOut=<folder wyniku> lico.iss
+; Instalator Inno Setup: ISCC /DLicoVer=0.9 /DLicoSrc=<folder z Lico.exe> /DLicoOut=<folder wyniku> lico.iss
 [Setup]
 AppId={{7B0B9C1E-52C4-4C36-9D0B-6E0F6D7C1A52}
 AppName=Lico
-AppVersion={#Ver}
+AppVersion={#LicoVer}
 AppPublisher=Lico
 DefaultDirName={autopf}\Lico
 DefaultGroupName=Lico
@@ -12,8 +12,8 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-OutputDir={#Out}
-OutputBaseFilename=Lico-{#Ver}-instalator
+OutputDir={#LicoOut}
+OutputBaseFilename=Lico-{#LicoVer}-instalator
 SetupIconFile=lico.ico
 UninstallDisplayIcon={app}\Lico.exe
 Compression=lzma2
@@ -30,7 +30,7 @@ Type: files; Name: "{app}\*.dll"
 Type: filesandordirs; Name: "{app}\qml"
 Type: filesandordirs; Name: "{app}\plugins"
 [Files]
-Source: "{#Src}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "{#LicoSrc}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Icons]
 Name: "{group}\Lico"; Filename: "{app}\Lico.exe"
 Name: "{userdesktop}\Lico"; Filename: "{app}\Lico.exe"; Tasks: desktopicon
