@@ -8,15 +8,22 @@ ApplicationWindow {
     title: (developing && doc.name ? doc.name + " – " : "") + "Lico"
     property string mode: "browse"
     property bool clean: false
-    readonly property bool developing: mode === "develop" || mode === "edit" // zdjęcie na ekranie
+    readonly property bool developing: mode !== "browse" // zdjęcie na ekranie
     // obliczenia zawsze biegną: retusz, dodge & burn, wywołanie, edycja (warstwy)
-    readonly property var tabs: [["browse", "Przeglądaj", true], ["develop", "Wywołaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", false], ["edit", "Edycja", true]]
+    readonly property var tabs: [["browse", "Przeglądaj", true], ["develop", "Wywołaj", true], ["retouch", "Retuszuj", false], ["db", "Dodge & burn", true], ["edit", "Edycja", true]]
     function go(m) {
         if (m !== "browse" && lib.currentRow >= 0) load(lib.currentRow)
+        if (m !== mode) { view.helper = 0; view.maskView = 0; if (m === "db") tools.painting = true }
         mode = m; if (m === "browse") { browser.focusGrid(); Qt.callLater(browser.showCurrent) } else { view.forceActiveFocus(); Qt.callLater(strip.showCurrent) }
     }
     function load(row) { const u = lib.urlAt(row); if (u.toString() && !((doc.ready || doc.busy) && lib.pathAt(row) === doc.path)) doc.open(u) }
     function openRow(row) { lib.click(row, 0); go("develop") }
+    readonly property bool painting: mode === "edit" || mode === "db"
+    // każdy poziom i maski warstw pamiętają własny pędzel; rozmiar jako część dłuższego boku zdjęcia
+    property var brushes: ({ edit: [400, 0.2, 1, 0.3], macro: [900, 0, 1, 0.02], micro: [70, 0.1, 1, 0.03] })
+    readonly property string brushKey: mode === "db" ? (dbPanel.level ? "micro" : "macro") : "edit"
+    property string brushNow: "edit"
+    onBrushKeyChanged: { brushes[brushNow] = [view.brushSize, view.brushHardness, view.brushOpacity, view.brushFlow]; const b = brushes[brushKey]; brushNow = brushKey; view.brushSize = b[0]; view.brushHardness = b[1]; view.brushOpacity = b[2]; view.brushFlow = b[3] }
     function brushSize(k) { view.brushSize = Math.max(5, Math.min(3000, view.brushSize * k)) }
     function step(d) { lib.step(d); if (developing) { load(lib.currentRow); strip.showCurrent() } else browser.showCurrent() }
     function openAny(url) { lib.openUrl(url); if (lib.currentRow >= 0) go("develop"); else go("browse") }
@@ -36,16 +43,22 @@ ApplicationWindow {
     Shortcut { sequence: "PgUp"; onActivated: win.step(-1) }
     Shortcut { sequence: "F11"; onActivated: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.developing; onActivated: win.clean = !win.clean }
-    Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); enabled: win.mode !== "edit"; onActivated: lib.rate(index) } }
-    // karta Edycja: skróty jak w Photoshopie
-    Instantiator { model: 10; delegate: Shortcut { required property int index; sequence: String(index); enabled: win.mode === "edit"; onActivated: view.brushOpacity = index ? index / 10 : 1 } }
+    Instantiator { model: 6; delegate: Shortcut { required property int index; sequence: String(index); enabled: !win.painting; onActivated: lib.rate(index) } }
+    // karty Edycja i Dodge & burn: skróty jak w Photoshopie
+    Instantiator { model: 10; delegate: Shortcut { required property int index; sequence: String(index); enabled: win.painting; onActivated: view.brushOpacity = index ? index / 10 : 1 } }
     component EditKey: Shortcut { enabled: win.mode === "edit" }
-    EditKey { sequence: "B"; onActivated: tools.painting = true }
-    EditKey { sequence: "H"; onActivated: tools.painting = false }
+    component PaintKey: Shortcut { enabled: win.painting }
+    component DbKey: Shortcut { enabled: win.mode === "db" }
+    DbKey { sequence: "X"; onActivated: dbPanel.tool = dbPanel.tool === 0 ? 1 : 0 }
+    DbKey { sequence: "E"; onActivated: dbPanel.tool = dbPanel.tool === 2 ? dbPanel.shown : 2 }
+    DbKey { sequence: "M"; onActivated: dbPanel.level = 1 - dbPanel.level }
+    DbKey { sequence: "V"; onActivated: view.helper = (view.helper + 1) % 3 }
+    PaintKey { sequence: "B"; onActivated: tools.painting = true }
+    PaintKey { sequence: "H"; onActivated: tools.painting = false }
     EditKey { sequence: "X"; onActivated: view.brushHide = !view.brushHide }
-    EditKey { sequence: "["; onActivated: win.brushSize(1 / 1.15) }
-    EditKey { sequence: "]"; onActivated: win.brushSize(1.15) }
-    EditKey { sequence: "\\"; onActivated: view.maskView = view.maskView ? 0 : 1 }
+    PaintKey { sequence: "["; onActivated: win.brushSize(1 / 1.15) }
+    PaintKey { sequence: "]"; onActivated: win.brushSize(1.15) }
+    PaintKey { sequence: "\\"; onActivated: view.maskView = view.maskView ? 0 : 1 }
     EditKey { sequence: "Ctrl+J"; onActivated: doc.duplicateLayer() }
     EditKey { sequence: "Ctrl+I"; onActivated: doc.invertMask() }
     EditKey { sequence: "Delete"; onActivated: doc.removeLayer() }
@@ -78,13 +91,13 @@ ApplicationWindow {
     Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
         visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
-        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.mode === "edit" && tools.painting; HoverHandler { id: vh } }
+        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : -1; HoverHandler { id: vh } }
         Rectangle { // obrys pędzla
             readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
             visible: view.brush && !view.panning && vh.hovered && doc.ready; parent: view; x: vh.point.position.x - d / 2; y: vh.point.position.y - d / 2; width: d; height: d; radius: d / 2; color: "transparent"; border.color: "#d0ffffff"
             Rectangle { anchors { fill: parent; margins: 1 } radius: width / 2; color: "transparent"; border.color: "#80000000" }
         }
-        BrushBar { id: tools; objectName: "tools"; view: view; visible: win.mode === "edit" && doc.ready && !win.clean; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
+        BrushBar { id: tools; objectName: "tools"; view: view; visible: win.painting && doc.ready && !win.clean; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
         Text { x: 14; y: 12; width: parent.width - 220; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 13; style: Text.Outline; styleColor: "#80000000" }
         Row {
             visible: doc.ready; anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 4 }
@@ -119,6 +132,7 @@ ApplicationWindow {
     }
     Item { id: side; visible: win.developing && !win.clean; width: 328; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right }
         DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc }
+        DbPanel { id: dbPanel; objectName: "dbPanel"; visible: win.mode === "db"; height: parent.height; document: doc; view: view }
         EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } } }
     DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (d.hasUrls) win.openAny(d.urls[0]) } }
     FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }

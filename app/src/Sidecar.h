@@ -14,7 +14,7 @@ struct Sidecar {
     QJsonObject develop() const { return root["develop"].toObject(); }
     void setDevelop(const QJsonObject &d) { if (d.isEmpty()) root.remove("develop"); else root["develop"] = d; }
     static Sidecar update(const QString &photo, const std::function<void(Sidecar &)> &fn, bool *ok = nullptr); // odczyt i zapis pod blokadą: oceny i edycja nie nadpisują się nawzajem
-    bool hasEdit() const { return root.contains("develop") || root.contains("layers"); }
+    bool hasEdit() const { return root.contains("develop") || root.contains("layers") || root.contains("dodgeBurn"); }
     void setEdit(const Edit &e, const Develop &def);
     Edit edit(const QString &photo, const Develop &def) const; // razem z maskami z pliku .lico-maski
     QString developKey() const; // zmienia się tylko, gdy zmienia się wygląd zdjęcia

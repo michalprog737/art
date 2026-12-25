@@ -10,6 +10,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QtTest>
+#include <qpa/qwindowsysteminterface.h>
 // Klika w prawdziwe okno programu i sprawdza skutki.
 class T : public QObject {
     Q_OBJECT
@@ -77,6 +78,32 @@ private slots:
     void shotEdit() { const QString p = qEnvironmentVariable("LICO_SHOT"); if (p.isEmpty()) QSKIP("bez zrzutu"); QTest::qWait(300); w->grabWindow().save(p + "_edit.png"); const QSize z = w->size(); w->resize(980, 700); QTest::qWait(400); w->grabWindow().save(p + "_small.png"); w->resize(z); QTest::qWait(300); }
     void layersSurviveRestart() { const Edit e = doc->edit(); doc->flush(); QVERIFY(QFile::exists(raw + ".lico-maski")); en.reset(); start(); openRaw(); QCOMPARE(doc->edit().layers.size(), e.layers.size()); for (size_t i = 0; i < e.layers.size(); i++) { QCOMPARE(doc->edit().layers[i].name, e.layers[i].name); QVERIFY(doc->edit().layers[i].v == e.layers[i].v && doc->edit().layers[i].curve == e.layers[i].curve); QCOMPARE(!!doc->edit().layers[i].mask, !!e.layers[i].mask); }
         clickItem("tab_edit"); int d = previewVsExport(); QVERIFY2(d <= 5, qPrintable(QString::number(d))); while (doc->layers()->rowCount()) doc->removeLayer(); doc->flush(); QVERIFY(!QFile::exists(raw + ".lico-maski")); clickItem("tab_develop"); }
+    // ——— dodge & burn ———
+    QPoint onPhoto(double fx, double fy) { const QRectF r = view->imageRect(); const double k = w->effectiveDevicePixelRatio(); return view->mapToScene({(r.x() + fx * r.width()) / k, (r.y() + fy * r.height()) / k}).toPoint(); }
+    void drag(double x0, double y0, double x1, double y1) { QTest::mousePress(w, Qt::LeftButton, {}, onPhoto(x0, y0)); for (int i = 1; i <= 8; i++) QTest::mouseMove(w, onPhoto(x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8), 4); QTest::mouseRelease(w, Qt::LeftButton, {}, onPhoto(x1, y1)); }
+    static float maskAt(const MaskPtr &m, double fx, double fy) { if (!m) return -1; std::vector<float> l(1000); m->row(int(fy * 1000), 1000, 1000, l.data()); return l[size_t(fx * 1000)]; }
+#define SAME() do { const int d_ = previewVsExport(); QVERIFY2(d_ <= 5, qPrintable(QString::number(d_))); } while (0)
+    void dbMacroAndMicro() {
+        clickItem("tab_db"); QCOMPARE(w->property("mode").toString(), QStringLiteral("db")); QVERIFY(view->property("brush").toBool()); QCOMPARE(view->property("target").toInt(), 0); QCOMPARE(view->property("brushFlow").toDouble(), .02); view->setProperty("brushSize", 300.); view->setProperty("brushFlow", .5);
+        drag(.1, .25, .4, .25); const auto &db = doc->edit().db; QVERIFY(db.mask[0] && !db.mask[1] && !db.mask[2]); QVERIFY(maskAt(db.mask[0], .25, .25) > .9); SAME();
+        QTest::keyClick(w, Qt::Key_X); QCOMPARE(view->property("target").toInt(), 1); drag(.6, .75, .9, .75); QVERIFY(db.mask[1]); QCOMPARE(maskAt(db.mask[1], .25, .25), 0.f); SAME();
+        clickItem("level1"); QCOMPARE(view->property("target").toInt(), 4); QCOMPARE(view->property("brushSize").toDouble(), 70.); const auto macro = db.mask; clickItem("dbTool0"); view->setProperty("brushSize", 90.); view->setProperty("brushFlow", 1.); drag(.25, .25, .26, .25); QVERIFY(db.mask[2]); QVERIFY(db.mask[0] == macro[0] && db.mask[1] == macro[1]); SAME();
+        clickItem("dbTool2"); drag(.2, .25, .3, .25); QVERIFY(maskAt(db.mask[2], .25, .25) < .01); QVERIFY(db.mask[0] == macro[0] && db.mask[1] == macro[1]); SAME(); // gumka mikro nie rusza makro
+        QTest::keyClick(w, Qt::Key_Z, Qt::ControlModifier); QVERIFY(maskAt(db.mask[2], .25, .25) > .9); SAME(); clickItem("level0"); QCOMPARE(view->property("brushSize").toDouble(), 300.);
+    }
+    void dbPanel() {
+        doc->setParam("D.0", 150); doc->setParam("D.split", 4); doc->commit(); SAME(); clickItem("dbOn"); QVERIFY(!doc->dbOn(0)); SAME(); QSignalSpy s(doc, &Document::message); const auto before = doc->edit().db.mask[0]; drag(.5, .5, .6, .5); QVERIFY(doc->edit().db.mask[0] == before); QCOMPARE(s.count(), 1); clickItem("dbOn"); QVERIFY(doc->dbOn(0));
+        clickItem("dbTool0"); auto *c = item("dbCurve"); QVERIFY(c); QTest::mousePress(w, Qt::LeftButton, {}, at(c, .5, .36)); QTest::mouseMove(w, at(c, .5, .25), 20); QTest::mouseRelease(w, Qt::LeftButton, {}, at(c, .5, .25)); QVERIFY(std::abs(doc->edit().db.curve[0][1].y() - .75) < .03); SAME();
+        clickItem("tab_develop"); doc->setParam("exposure", .7); doc->setParam("temp", 6500); doc->commit(); SAME(); doc->undo(); clickItem("tab_db");
+        const QString p = qEnvironmentVariable("LICO_SHOT"); for (int h : {1, 2}) { clickItem(h == 1 ? "helper1" : "helper2"); QTest::qWait(150); const QImage g = w->grabWindow(); const QColor k = g.pixelColor((QPointF(onPhoto(.75, .75)) * w->effectiveDevicePixelRatio()).toPoint()); QVERIFY(std::abs(k.red() - k.blue()) <= 2); if (!p.isEmpty()) g.save(p + QStringLiteral("_db%1.png").arg(h)); } clickItem("helper0");
+    }
+    void penPressure() { // symulowane pióro: słaby nacisk maluje słabiej, odwrócone pióro to gumka
+        const QPointingDevice pen("pioro", 77, QInputDevice::DeviceType::Stylus, QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure, 1, 1, QString(), QPointingDeviceUniqueId::fromNumericId(5)), rub("gumka", 78, QInputDevice::DeviceType::Stylus, QPointingDevice::PointerType::Eraser, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure, 1, 1, QString(), QPointingDeviceUniqueId::fromNumericId(6));
+        auto send = [&](const QPointingDevice &d, QPoint q, Qt::MouseButtons b, double pr) { QWindowSystemInterface::handleTabletEvent(w, &d, q, w->mapToGlobal(QPointF(q)), b, pr, 0, 0, 0, 0, 0, {}); QCoreApplication::processEvents(); }; auto line = [&](const QPointingDevice &d, double y, double pr) { send(d, onPhoto(.55, y), Qt::LeftButton, pr); for (int i = 1; i <= 10; i++) send(d, onPhoto(.55 + i * .03, y), Qt::LeftButton, pr); QVERIFY(doc->stroking()); send(d, onPhoto(.85, y), Qt::NoButton, 0); QVERIFY(!doc->stroking()); };
+        doc->clearDb(0); view->setProperty("brushSize", 120.); view->setProperty("brushFlow", .2); QCOMPARE(view->property("target").toInt(), 0); line(pen, .2, .15); line(pen, .5, 1); const auto &m = doc->edit().db.mask; const float weak = maskAt(m[0], .7, .2), strong = maskAt(m[0], .7, .5); QVERIFY2(weak > .02 && strong > weak * 2.5, qPrintable(QStringLiteral("%1 %2").arg(weak).arg(strong))); QVERIFY(view->property("pen").toBool()); view->setProperty("brushFlow", 1.); line(rub, .5, 1); QVERIFY(maskAt(m[0], .7, .5) < .01); QVERIFY(maskAt(m[0], .7, .2) > .02); SAME();
+        QTest::qWait(100); const QString p = qEnvironmentVariable("LICO_SHOT"); if (!p.isEmpty()) w->grabWindow().save(p + "_db.png");
+    }
+    void dbSurvivesRestart() { const auto e = doc->edit().db; doc->flush(); en.reset(); start(); openRaw(); const auto &g = doc->edit().db; QVERIFY(g.strength == e.strength && g.curve == e.curve && g.split == e.split); for (int i = 0; i < 4; i++) QCOMPARE(!!g.mask[i], !!e.mask[i]); SAME(); doc->clearDb(0); doc->clearDb(1); SAME(); clickItem("tab_develop"); }
     // ——— eksplorator ———
     QPoint cell(int r, double fx = .5, double fy = .4) { auto *g = item("grid"); auto *t = item(qPrintable(QStringLiteral("thumb%1").arg(r))); Q_UNUSED(g) return at(t, fx, fy); }
     void click(int r, Qt::KeyboardModifiers m = {}) { QTest::mouseClick(w, Qt::LeftButton, m, cell(r)); }

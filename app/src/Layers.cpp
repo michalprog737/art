@@ -16,9 +16,19 @@ std::pair<double, double> Layer::range(Type t, int i) {
     return {0, 1};
 }
 Layer Layer::make(Type t) { Layer l; l.id = QUuid::createUuid().toString(QUuid::Id128).left(12); l.type = t; l.name = typeNames()[t]; for (int i = 0; i < VALUES; i++) l.v[i] = defaultValue(t, i); if (t == Fill) l.mode = 10; return l; }
+static QJsonArray curvesJson(const std::array<Layer::Curve, 4> &cs) { QJsonArray a; for (auto &c : cs) { QJsonArray b; for (auto &q : c) b << QJsonArray{q.x(), q.y()}; a << b; } return a; }
+static void readCurves(const QJsonArray &c, std::array<Layer::Curve, 4> &out) { for (int k = 0; k < 4 && k < c.size(); k++) { Layer::Curve q; for (const auto &p : c[k].toArray()) { const auto z = p.toArray(); const QPointF n(std::clamp(z.at(0).toDouble(), 0., 1.), std::clamp(z.at(1).toDouble(), 0., 1.)); if (q.empty() || n.x() > q.back().x()) q.push_back(n); } if (q.size() > 1) out[k] = q; } }
+QJsonObject DodgeBurn::json() const {
+    if (*this == DodgeBurn()) return {}; QJsonArray m, s; for (int i = 0; i < 4; i++) { m << (mask[i] ? mask[i]->uid : QString()); s << strength[i]; }
+    return {{"masks", m}, {"strength", s}, {"curves", curvesJson(curve)}, {"macro", on[0]}, {"micro", on[1]}, {"split", split}, {"protect", protect}};
+}
+DodgeBurn DodgeBurn::fromJson(const QJsonObject &o, const QHash<QString, MaskPtr> &masks) {
+    DodgeBurn d; if (o.isEmpty()) return d; const auto m = o["masks"].toArray(), s = o["strength"].toArray(); for (int i = 0; i < 4; i++) { d.mask[i] = masks.value(m.at(i).toString()); d.strength[i] = std::clamp(s.at(i).toDouble(100), 0., 200.); }
+    readCurves(o["curves"].toArray(), d.curve); d.on = {o["macro"].toBool(true), o["micro"].toBool(true)}; d.split = std::clamp(o["split"].toDouble(2.5), .8, 8.); d.protect = std::clamp(o["protect"].toDouble(100), 0., 100.); return d;
+}
 QJsonObject Layer::json() const {
     QJsonObject o{{"id", id}, {"name", name}, {"type", QLatin1String(TYPE_KEYS[type])}, {"on", on}, {"opacity", op}, {"mode", mode}}; if (mask) o["mask"] = mask->uid;
-    if (type == Curves) { QJsonArray a; for (auto &c : curve) { QJsonArray b; for (auto &q : c) b << QJsonArray{q.x(), q.y()}; a << b; } o["curves"] = a; }
+    if (type == Curves) o["curves"] = curvesJson(curve);
     else { QJsonArray a; for (double x : v) a << x; o["values"] = a; }
     return o;
 }
@@ -26,7 +36,7 @@ Layer Layer::fromJson(const QJsonObject &o, const QHash<QString, MaskPtr> &masks
     int t = 0; for (int i = 0; i < 5; i++) if (o["type"].toString() == QLatin1String(TYPE_KEYS[i])) t = i;
     Layer l = make(Type(t)); if (!o["id"].toString().isEmpty()) l.id = o["id"].toString(); l.name = o["name"].toString(l.name); l.on = o["on"].toBool(true); l.op = std::clamp(o["opacity"].toDouble(100), 0., 100.); l.mode = std::clamp(o["mode"].toInt(), 0, int(modeNames().size()) - 1);
     const auto a = o["values"].toArray(); for (int i = 0; i < VALUES && i < a.size(); i++) { auto r = range(l.type, i); l.v[i] = std::clamp(a[i].toDouble(), r.first, r.second); }
-    const auto c = o["curves"].toArray(); for (int k = 0; k < 4 && k < c.size(); k++) { Curve q; for (const auto &p : c[k].toArray()) { const auto z = p.toArray(); const QPointF n(std::clamp(z.at(0).toDouble(), 0., 1.), std::clamp(z.at(1).toDouble(), 0., 1.)); if (q.empty() || n.x() > q.back().x()) q.push_back(n); } if (q.size() > 1) l.curve[k] = q; }
+    readCurves(o["curves"].toArray(), l.curve);
     l.mask = masks.value(o["mask"].toString()); return l;
 }
 float curveAt(const Layer::Curve &c, float x) {

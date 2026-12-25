@@ -40,6 +40,7 @@ class Document : public QObject {
     Q_PROPERTY(int layerMode READ layerMode NOTIFY paramsChanged)
     Q_PROPERTY(QString layerName READ layerName NOTIFY paramsChanged)
     Q_PROPERTY(bool hasMask READ hasMask NOTIFY paramsChanged)
+    Q_PROPERTY(bool dbPainted READ dbPainted NOTIFY paramsChanged)
     Q_PROPERTY(QStringList modeNames READ modeNames CONSTANT)
     Q_PROPERTY(QStringList typeNames READ typeNames CONSTANT)
     Q_PROPERTY(QStringList history READ history NOTIFY historyChanged)
@@ -99,10 +100,19 @@ public:
     Q_INVOKABLE void invertMask();
     Q_INVOKABLE QUrl exportName(const QString &ext) const;
     Q_INVOKABLE void exportTo(const QUrl &url, int longSide, int space, int quality);
-    bool beginStroke(QPointF uv, BrushSet b, double pressure = 1); // promień w pikselach zdjęcia
+    // dodge & burn: krzywe mają kanały 10..13, parametry klucze "D.0".."D.3", "D.split", "D.protect"
+    bool dbPainted() const { return m_ed.db.painted(); }
+    Q_INVOKABLE bool dbOn(int level) const { return m_ed.db.on[level == 1]; }
+    Q_INVOKABLE void setDbOn(int level, bool on);
+    Q_INVOKABLE bool dbHasMask(int i) const { return i >= 0 && i < 4 && m_ed.db.mask[i]; }
+    Q_INVOKABLE void clearDb(int level);
+    Q_INVOKABLE void resetDbCurve(int i);
+    std::shared_ptr<const DbStack> dbStack() const { return m_dbs; }
+    // cel: -1 maska warstwy, 0..2 makro (rozjaśnianie, przyciemnianie, gumka), 3..5 mikro; promień w pikselach zdjęcia
+    bool beginStroke(QPointF uv, BrushSet b, double pressure = 1, int target = -1);
     void strokeTo(QPointF uv, double pressure = 1);
     void endStroke();
-    bool stroking() const { return !!m_stroke; }
+    bool stroking() const { return !m_strokes.empty(); }
     void flush() { m_io.waitForDone(); } // czeka na zapis ustawień
 signals:
     void imageChanged(); void busyChanged(); void paramsChanged(); void histogramChanged(); void activeChanged(); void historyChanged();
@@ -111,6 +121,9 @@ signals:
 private:
     friend class LayerModel;
     struct Step { Edit e; QString label; };
+    MaskPtr *maskAt(int t) { if (t >= 0) return &m_ed.db.mask[t]; auto *l = layer(); return l ? &l->mask : nullptr; }
+    std::pair<Layer::Curve *, bool> curveSlot(int c); // krzywa i czy należy do warstwy
+    void rebuildDb();
     Layer *layer() { const int i = indexOf(m_active); return i < 0 ? nullptr : &m_ed.layers[i]; }
     const Layer *layer() const { return const_cast<Document *>(this)->layer(); }
     int indexOf(const QString &id) const { for (size_t i = 0; i < m_ed.layers.size(); i++) if (m_ed.layers[i].id == id) return int(i); return -1; }
@@ -118,7 +131,7 @@ private:
     double *slot(const QString &n); void touchLayer(); void changed(); void updateHistogram(); void jobs(int d); void saveSidecar(); void updateThumb();
     void setEdit(const Edit &e); void setMask(MaskPtr m, const QString &label); void loaded(RawPtr img, const QString &err);
     QString m_path, m_name, m_active, m_label; RawPtr m_img; QImage m_preview; Edit m_ed; Develop m_def; std::vector<Step> m_hist; int m_pos = -1, m_rev = 0, m_jobs = 0, m_gen = 0;
-    std::unique_ptr<Stroke> m_stroke; LayerModel *m_layers;
+    struct Active { int target; std::unique_ptr<Stroke> s; }; std::vector<Active> m_strokes; QString m_strokeLabel; std::shared_ptr<const DbStack> m_dbs; DbCache m_dbc; LayerModel *m_layers;
     std::shared_ptr<std::atomic<int>> m_want = std::make_shared<std::atomic<int>>(0), m_save = std::make_shared<std::atomic<int>>(0);
     QVariantList m_histo; QTimer m_ht, m_tt; QThreadPool m_pool, m_io;
 };

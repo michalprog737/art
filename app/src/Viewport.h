@@ -13,6 +13,11 @@ class Viewport : public QQuickRhiItem {
     Q_PROPERTY(double brushOpacity MEMBER m_op NOTIFY toolChanged)
     Q_PROPERTY(double brushFlow MEMBER m_flow NOTIFY toolChanged)
     Q_PROPERTY(bool brushHide MEMBER m_hide NOTIFY toolChanged)
+    Q_PROPERTY(int target MEMBER m_target NOTIFY toolChanged) // -1 maska warstwy, 0..2 makro, 3..5 mikro
+    Q_PROPERTY(int helper MEMBER m_helper NOTIFY toolChanged) // 0 kolor, 1 kontrast, 2 bryła
+    Q_PROPERTY(bool pen READ pen NOTIFY toolChanged) // użyto już pióra
+    Q_PROPERTY(bool pressFlow MEMBER m_pf NOTIFY toolChanged)
+    Q_PROPERTY(bool pressSize MEMBER m_ps NOTIFY toolChanged)
     Q_PROPERTY(int maskView MEMBER m_maskView NOTIFY toolChanged) // 0 ukryta, 1 nakładka, 2 sama maska
     Q_PROPERTY(bool panning READ panning NOTIFY toolChanged)
     Q_PROPERTY(bool fitted READ fitted NOTIFY viewChanged)
@@ -22,6 +27,7 @@ public:
     void setDocument(Document *d);
     double zoom() const { return m_zoom; }
     bool fitted() const { return m_fit; }
+    bool pen() const { return m_penSeen; }
     bool panning() const { return !m_brush || m_space; }
     QRectF imageRect() const; // w pikselach urządzenia
     QSize fullSize() const;
@@ -42,11 +48,12 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void geometryChange(const QRectF &n, const QRectF &o) override;
     void itemChange(ItemChange c, const ItemChangeData &d) override;
+    bool eventFilter(QObject *o, QEvent *e) override; // pióro: nacisk i gumka
 private:
     QPointF toUv(QPointF p) const;
     void layout(); void refreshLut(); double dpr() const;
     friend class ViewRenderer;
     QPointer<Document> m_doc; double m_zoom = 1; bool m_fit = true; QPointF m_pos, m_grab; QSize m_last;
     QByteArray m_icc; Output::Display m_disp; int m_lutRev = 0; QMetaObject::Connection m_sc;
-    bool m_brush = false, m_hide = false, m_space = false, m_drag = false; double m_size = 400, m_hard = .2, m_op = 1, m_flow = .3; int m_maskView = 0;
+    bool m_brush = false, m_hide = false, m_space = false, m_drag = false; double m_size = 400, m_hard = .2, m_op = 1, m_flow = .3; int m_maskView = 0, m_target = -1, m_helper = 0; bool m_penSeen = false, m_penDown = false, m_eraser = false, m_pf = true, m_ps = false; double m_pressure = 1; QPointer<QQuickWindow> m_win;
 };

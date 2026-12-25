@@ -28,7 +28,7 @@ public:
     static QHash<QString, std::shared_ptr<const Mask>> load(const QString &photo);
 };
 using MaskPtr = std::shared_ptr<const Mask>;
-struct BrushSet { double radius = 50, hardness = 0.3, opacity = 1, flow = 0.3; bool hide = false; }; // promień w pikselach maski
+struct BrushSet { double radius = 50, hardness = 0.3, opacity = 1, flow = 0.3; bool hide = false, pressFlow = true, pressSize = false; }; // promień w pikselach maski
 // Jedno pociągnięcie: przepływ sumuje się do krycia, jak w Photoshopie.
 class Stroke {
 public:

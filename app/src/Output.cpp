@@ -55,13 +55,15 @@ Display display(const QByteArray &icc) {
     }
     if (a) cmsCloseProfile(a); if (b) cmsCloseProfile(b); if (!d.matrix) d.lut = displayLut(icc); return d;
 }
-QImage render(const RawImage &im, const Edit &e, int maxSide) {
+QImage render(const RawImage &im, const Edit &e, int maxSide, const DbStack *pre) {
     const int step = maxSide > 0 ? std::max(1, std::max(im.width, im.height) / maxSide) : 1, w = im.width / step, h = im.height / step;
     QImage o(w, h, QImage::Format_RGBX64); if (o.isNull()) return o;
-    const auto p = Color::params(im.color, e.dev); const LayerStack ls = LayerStack::build(e.layers); uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
+    const auto p = Color::params(im.color, e.dev); const LayerStack ls = LayerStack::build(e.layers); const DbStack own = pre ? DbStack() : DbStack::build(e.db, im); const DbStack &db = pre ? *pre : own; uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
     std::vector<float> f(65536); for (int i = 0; i < 65536; i++) { qfloat16 q; uint16_t u = i; memcpy(&q, &u, 2); f[i] = q; }
-    parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<float> tmp; for (int y = a; y < b; y++) { auto *q = reinterpret_cast<uint16_t *>(bits + bpl * y); const uint16_t *s = &im.px[size_t(y) * step * im.width * 4];
-        for (int x = 0; x < w; x++, s += step * 4) r[x] = glsl::developPixel({f[s[0]], f[s[1]], f[s[2]]}, p);
+    parallelRows(h, [&](int a, int b) { std::vector<glsl::vec3> r(w); std::vector<float> tmp, gain(w, 1.f); for (int y = a; y < b; y++) { auto *q = reinterpret_cast<uint16_t *>(bits + bpl * y); const uint16_t *s = &im.px[size_t(y) * step * im.width * 4];
+        for (int x = 0; x < w; x++, s += step * 4) r[x] = {f[s[0]], f[s[1]], f[s[2]]};
+        if (db.on) db.row(y, w, h, r.data(), p, gain.data(), tmp);
+        for (int x = 0; x < w; x++) r[x] = glsl::developPixel(r[x], gain[x], p);
         ls.apply(y, w, h, r.data(), tmp);
         for (int x = 0; x < w; x++, q += 4) { const auto &v = r[x]; q[0] = uint16_t(v.x * 65535 + .5f); q[1] = uint16_t(v.y * 65535 + .5f); q[2] = uint16_t(v.z * 65535 + .5f); q[3] = 65535; } } });
     return o;

@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QRandomGenerator>
 #include <QtTest>
+#include <qfloat16.h>
 // Plik testowy: tests/make_dng.py; ścieżka w zmiennej LICO_TEST_RAW
 class T : public QObject {
     Q_OBJECT
@@ -70,6 +71,31 @@ private slots:
         const QImage e = Output::toSrgb(q); double worst = 0; for (int i = 0; i < K; i++) for (int c = 0; c < 3; c++) { double l = 0; for (int k = 0; k < 3; k++) l += D.m[c * 3 + k] * std::pow(p[i * 4 + k] / 65535., 2.2); const double f = std::pow(std::clamp(l, 0., 1.), 1 / 2.2) * (D.TRC - 1); const int j = std::min(int(f), D.TRC - 2); const double s = D.trc[j * 3 + c] + (D.trc[j * 3 + 3 + c] - D.trc[j * 3 + c]) * (f - j); worst = std::max(worst, std::abs(s * 255 - e.constScanLine(0)[i * 3 + c])); } QVERIFY2(worst < 1.5, qPrintable(QString::number(worst)));
         QVERIFY(Output::display(Output::iccProfile(Output::AdobeRGB)).matrix); const auto bad = Output::display("uszkodzony profil"); QVERIFY(!bad.matrix && bad.lut.size() == size_t(Output::LUT3D) * Output::LUT3D * Output::LUT3D * 4);
     }
+    // ——— dodge & burn: niezależność makro i mikro ———
+private:
+    static constexpr int W = 1200, H = 800;
+    RawImage skin() { // szeroki światłocień i pory ±8%, okres 5 px
+        RawImage r; r.width = W; r.height = H; r.full = {W, H}; r.color = im->color; r.px.resize(size_t(W) * H * 4); auto h = [](double v) { qfloat16 f{float(v)}; uint16_t u; memcpy(&u, &f, 2); return u; };
+        for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const double v = (.06 + .05 * std::sin(x / 190.)) * (1 + .08 * std::sin(x * 1.2566) * std::sin(y * 1.2566)); for (int c = 0; c < 4; c++) r.px[(size_t(y) * W + x) * 4 + c] = h(c < 3 ? v : 1); } buildTone(r); return r;
+    }
+    static MaskPtr dab(double x, double y, double r, double hard = .5) { Stroke k(std::make_shared<Mask>(QSize(W, H), 0), {r, hard, 1, 1, false}); k.to({x, y}); return k.mask(); }
+    static std::vector<float> evRow(const DodgeBurn &d, const RawImage &r, int y) { std::vector<glsl::vec3> c(W); for (int x = 0; x < W; x++) { qfloat16 f; memcpy(&f, &r.px[(size_t(y) * W + x) * 4], 2); c[x] = {f, f, f}; } std::vector<float> g(W), t; const auto s = DbStack::build(d, r); if (!s.on) return std::vector<float>(W, 0); s.row(y, W, H, c.data(), Color::params(r.color, Develop::defaults(r.color)), g.data(), t); for (auto &v : g) v = std::log2(v); return g; }
+private slots:
+    void macroKeepsTexture() { // pełne pokrycie: pory (różnica sąsiednich szczytów i dołków) mają ten sam kontrast
+        const RawImage r = skin(); DodgeBurn d; d.mask[0] = std::make_shared<Mask>(QSize(W, H), 65535); const auto e = evRow(d, r, 401); double ripple = 0, mean = 0; for (int x = 100; x < W - 100; x++) { ripple = std::max(ripple, double(std::abs(e[x] - e[x + 2]))); mean += e[x] / (W - 200); } QVERIFY2(mean > .4, qPrintable(QString::number(mean))); QVERIFY2(ripple < .01, qPrintable(QString::number(ripple))); qInfo("makro: srednio %.2f EV, zmiana kontrastu porow najwyzej %.4f EV", mean, ripple);
+        DodgeBurn m; m.protect = 0; m.mask[2] = d.mask[0]; const auto f = evRow(m, r, 401); double plain = 0; for (int x = 100; x < W - 100; x++) plain = std::max(plain, double(std::abs(f[x] - f[x + 2]))); QVERIFY2(plain > ripple * 5, qPrintable(QString::number(plain))); // zwykła krzywa na pikselach zmienia fakturę
+    }
+    void microKeepsShape() {
+        const RawImage r = skin(); DodgeBurn d; d.mask[2] = dab(600, 401, 9); auto e = evRow(d, r, 401); const double spot = e[600]; QVERIFY2(spot > .45, qPrintable(QString::number(spot))); double halo = 0; for (int x = 0; x < W; x++) if (std::abs(x - 600) > 11) halo = std::max(halo, double(std::abs(e[x]))); QVERIFY2(halo < .06, qPrintable(QString::number(halo))); // plamka poprawiona, otoczenie nietknięte
+        d.mask[2] = std::make_shared<Mask>(QSize(W, H), 65535); e = evRow(d, r, 401); double shape = 0; for (int x = 150; x < W - 150; x += 10) { double m = 0; for (int i = -60; i <= 60; i++) m += e[x + i] / 121; shape = std::max(shape, std::abs(m)); } QVERIFY2(shape < .03, qPrintable(QString::number(shape))); qInfo("mikro: plamka %.2f EV, otoczenie %.3f EV, zamalowanie calosci przesuwa bryle o %.3f EV", spot, halo, shape);
+    }
+    void levelsAddUp() { // razem = makro + mikro, w dowolnej kolejności i po wyłączeniu jednego
+        const RawImage r = skin(); DodgeBurn a, b, both; a.mask[0] = both.mask[0] = dab(500, 401, 300, 0); a.mask[1] = both.mask[1] = dab(900, 401, 200, 0); b.mask[2] = both.mask[2] = dab(520, 401, 12); b.mask[3] = both.mask[3] = dab(610, 401, 15); const auto x = evRow(a, r, 401), y = evRow(b, r, 401), z = evRow(both, r, 401); double worst = 0; for (int i = 0; i < W; i++) worst = std::max(worst, double(std::abs(x[i] + y[i] - z[i]))); QVERIFY2(worst < .001, qPrintable(QString::number(worst))); QVERIFY(x[450] > .2 && x[950] < -.2 && y[520] > .2 && y[610] < -.2);
+        both.on[1] = false; QVERIFY(evRow(both, r, 401) == x); both.on = {false, true}; QVERIFY(evRow(both, r, 401) == y); both.on = {false, false}; QVERIFY(!DbStack::build(both, r).on);
+    }
+    void dodgeKeepsHueAndWhite() { Edit e(Develop::defaults(im->color)); const QImage a = Output::render(*im, e); e.db.mask[0] = std::make_shared<Mask>(Mask::sizeFor(im->full), 65535); const QImage b = Output::render(*im, e); const auto s0 = patch(a, 0, true), s1 = patch(b, 0, true); QVERIFY(s1.y > s0.y + .03); const auto w = patch(b, 5, false); QVERIFY(std::max({w.x, w.y, w.z}) - std::min({w.x, w.y, w.z}) < .02); const auto g = patch(b, 2, false); QVERIFY(std::max({g.x, g.y, g.z}) - std::min({g.x, g.y, g.z}) < .012); e.db.mask[0].reset(); QVERIFY(Output::render(*im, e) == a); }
+    void dodgeBurnRoundTrip() { QTemporaryDir t; const QString p = t.filePath("a.ARW"); Edit e; e.db.mask[0] = dab(300, 300, 100); e.db.mask[3] = dab(700, 300, 20); e.db.strength = {80, 100, 150, 60}; e.db.curve[2] = {{0, 0}, {.4, .6}, {1, 1}}; e.db.split = 3.5; e.db.protect = 70; e.db.on[1] = false; std::vector<MaskPtr> m; for (auto *x : e.masks()) m.push_back(*x); QCOMPARE(m.size(), size_t(2)); QVERIFY(Mask::save(p, m)); Sidecar s; s.setEdit(e, Develop()); QVERIFY(s.hasEdit()); QVERIFY(s.developKey() != u"0"); QVERIFY(s.save(p)); Edit g = Sidecar::load(p).edit(p, Develop()); QVERIFY(g.db.mask[0] && !g.db.mask[1] && !g.db.mask[2] && g.db.mask[3]); g.db.mask = e.db.mask; QVERIFY(g == e); s.setEdit(Edit(), Develop()); QVERIFY(!s.hasEdit()); }
+    void paintingSpeed() { RawImage r = skin(); r.full = {7952, 5304}; buildTone(r); const QSize z = Mask::sizeFor(r.full); DbCache c; DodgeBurn d; d.mask[0] = d.mask[1] = d.mask[3] = std::make_shared<Mask>(z, 30000); Stroke k(std::make_shared<Mask>(z, 0), {60, .2, 1, .03, false}); k.to({500, 900}); d.mask[2] = k.mask(); DbStack::build(d, r, &c); QElapsedTimer t; t.start(); for (int i = 1; i <= 30; i++) { k.to(QPointF(500 + i * 40, 900 + i * 5)); d.mask[2] = k.mask(); DbStack::build(d, r, &c); } const double ms = t.nsecsElapsed() / 3e7; qInfo("ruch pedzla: %.1f ms", ms); QVERIFY(ms < 40); }
     void badFile() { QTemporaryFile f; QVERIFY(f.open()); f.write("nie raw"); f.flush(); QString e; QVERIFY(!RawLoader::load(f.fileName(), false, &e)); QVERIFY(!e.isEmpty()); QVERIFY(!RawLoader::load(QStringLiteral("/brak/pliku.arw"), true, &e)); }
 };
 QTEST_MAIN(T)

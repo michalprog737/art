@@ -11,6 +11,7 @@ struct RawImage {
     QSize full;                    // wymiary pełnego zdjęcia, także gdy wczytano połówkę
     std::vector<uint16_t> px;      // RGBA, half float, liniowe RGB aparatu
     CameraColor color;
+    int lw = 0, lh = 0; std::vector<float> tone; // pomniejszona mapa jasności dla dodge & burn
     QString camera, info;
     bool half = false;
     QImage preview;                // osadzony JPEG (tylko na czas wczytywania)

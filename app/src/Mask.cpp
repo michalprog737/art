@@ -49,8 +49,8 @@ QHash<QString, MaskPtr> Mask::load(const QString &photo) {
 }
 Stroke::Stroke(MaskPtr s, const BrushSet &b) : m_start(s), m_cur(s), m_b(b), m_cov(s->t.size()) {}
 void Stroke::to(QPointF p, double pr) {
-    std::vector<Dab> d; auto add = [&](QPointF q, double z) { d.push_back({float(q.x()), float(q.y()), float(std::max(.5, m_b.radius)), float(std::clamp(m_b.flow * z, 0., 1.))}); };
-    const double step = std::max(.5, m_b.radius * .2);
+    std::vector<Dab> d; auto add = [&](QPointF q, double z) { d.push_back({float(q.x()), float(q.y()), float(std::max(.5, m_b.radius * (m_b.pressSize ? std::clamp(z, .05, 1.) : 1))), float(std::clamp(m_b.flow * (m_b.pressFlow ? z : 1), 0., 1.))}); };
+    const double step = std::max(.5, m_b.radius * (m_b.pressSize ? std::clamp(pr, .05, 1.) : 1) * .2);
     if (!m_down) { m_down = true; add(p, pr); m_rest = step; }
     else { const QPointF v = p - m_last; const double l = std::hypot(v.x(), v.y()); double s = m_rest; for (; s <= l; s += step) add(m_last + v * (s / l), m_lp + (pr - m_lp) * (s / l)); m_rest = s - l; }
     m_last = p; m_lp = pr; if (!d.empty()) apply(d);

@@ -14,14 +14,14 @@ Rectangle {
         anchors.fill: parent
         onPaint: {
             const c = getContext("2d"), w = width, h = height, H = e.doc.histogram; c.reset()
-            if (H.length) { c.fillStyle = "#2f2f2f"; c.beginPath(); c.moveTo(0, h); for (let i = 0; i < 64; i++) { const v = e.channel ? H[e.channel - 1][i] : Math.max(H[0][i], H[1][i], H[2][i]); c.lineTo(i / 63 * w, h - v * h * 0.7) } c.lineTo(w, h); c.fill() }
+            if (H.length) { c.fillStyle = "#2f2f2f"; c.beginPath(); c.moveTo(0, h); for (let i = 0; i < 64; i++) { const v = e.channel && e.channel < 4 ? H[e.channel - 1][i] : Math.max(H[0][i], H[1][i], H[2][i]); c.lineTo(i / 63 * w, h - v * h * 0.7) } c.lineTo(w, h); c.fill() }
             c.strokeStyle = "#383838"; c.lineWidth = 1; c.beginPath(); for (let i = 1; i < 4; i++) { const k = Math.round(w * i / 4) + .5; c.moveTo(k, 0); c.lineTo(k, h); c.moveTo(0, k); c.lineTo(w, k) } c.moveTo(0, h); c.lineTo(w, 0); c.stroke()
-            const L = e.doc.curveLine(e.channel, 129); c.strokeStyle = c.fillStyle = e.cols[e.channel]; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < L.length; i++) { const x = i / 128 * w, y = h - L[i] * h; if (i) c.lineTo(x, y); else c.moveTo(x, y) } c.stroke()
+            const L = e.doc.curveLine(e.channel, 129); c.strokeStyle = c.fillStyle = e.cols[e.channel] || e.cols[0]; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < L.length; i++) { const x = i / 128 * w, y = h - L[i] * h; if (i) c.lineTo(x, y); else c.moveTo(x, y) } c.stroke()
             for (let i = 0; i < e.pts.length; i++) { c.beginPath(); c.arc(e.pts[i].x * w, h - e.pts[i].y * h, i === e.grabbed ? 6 : 4.5, 0, 7); c.fill() }
         }
     }
     MouseArea {
-        objectName: "curve"
+        objectName: e.channel < 10 ? "curve" : "dbCurve"
         anchors.fill: parent; preventStealing: true; cursorShape: Qt.CrossCursor
         function pos(m) { return Qt.point(Math.max(0, Math.min(1, m.x / width)), Math.max(0, Math.min(1, 1 - m.y / height))) }
         function near(p) { let b = -1, d = 0.05; for (let i = 0; i < e.pts.length; i++) { const q = Math.hypot(e.pts[i].x - p.x, e.pts[i].y - p.y); if (q < d) { d = q; b = i } } return b }

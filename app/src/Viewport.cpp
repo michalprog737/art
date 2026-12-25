@@ -4,19 +4,19 @@
 #include <QQuickWindow>
 #include <qfloat16.h>
 #include <rhi/qrhi.h>
-struct Ubo { float ndc[16]; float rect[4]; glsl::DevParams p; float opt[4]; float d[3][4]; };
-static_assert(sizeof(Ubo) == 240);
+struct Ubo { float ndc[16]; float rect[4]; glsl::DevParams p; float opt[4]; float d[3][4]; float dbs[4], dbm[4], dbo[4]; };
+static_assert(sizeof(Ubo) == 288);
 struct LayerUbo { float stack[4]; glsl::LayerP l[LayerStack::MAX]; };
-static_assert(Output::Display::TRC == LayerStack::LUT);
+static_assert(Output::Display::TRC == LayerStack::LUT && DbStack::LUT == LayerStack::LUT);
 static_assert(sizeof(glsl::LayerP) == 176 && sizeof(LayerUbo) == 16 + 176 * 32);
 class ViewRenderer : public QQuickRhiItemRenderer {
-    std::unique_ptr<QRhiBuffer> ubo, lbo; std::unique_ptr<QRhiTexture> tex, lut, curves, masks; std::vector<MaskPtr> onGpu; std::vector<std::vector<float>> lutsUp; LayerStack stack; LayerUbo lu{}; int maskShow = 0; QString maskId; std::unique_ptr<QRhiSampler> lin, near_, lutS;
+    std::unique_ptr<QRhiBuffer> ubo, lbo; std::unique_ptr<QRhiTexture> tex, lut, curves, masks, low; std::shared_ptr<const DbStack> db, dbUp; std::vector<MaskPtr> onGpu; std::vector<std::vector<float>> lutsUp; LayerStack stack; LayerUbo lu{}; int maskShow = 0, dbShow = -1; bool layerMode = true; QString maskId; std::shared_ptr<const DbStack> plain; RawPtr plainFor; std::unique_ptr<QRhiSampler> lin, near_, lutS;
     std::unique_ptr<QRhiShaderResourceBindings> srb; std::unique_ptr<QRhiGraphicsPipeline> pipe; QRhi *cur = nullptr;
     RawPtr img, up; QImage prev, upPrev; Output::Display disp; int lutRev = 0, lutUp = 0; Ubo u{}; QRectF rect; bool sharp = false, srbSharp = false;
     void initialize(QRhiCommandBuffer *) override {
-        if (cur != rhi()) { cur = rhi(); pipe.reset(); srb.reset(); tex.reset(); lut.reset(); ubo.reset(); lbo.reset(); curves.reset(); masks.reset(); onGpu.clear(); lutsUp.clear(); up.reset(); upPrev = {}; lutUp = 0;
+        if (cur != rhi()) { cur = rhi(); pipe.reset(); srb.reset(); tex.reset(); lut.reset(); ubo.reset(); lbo.reset(); curves.reset(); masks.reset(); low.reset(); dbUp.reset(); onGpu.clear(); lutsUp.clear(); up.reset(); upPrev = {}; lutUp = 0;
             ubo.reset(cur->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(Ubo))); ubo->create(); lbo.reset(cur->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, sizeof(LayerUbo))); lbo->create();
-            curves.reset(cur->newTexture(QRhiTexture::RGBA16F, QSize(LayerStack::LUT, LayerStack::MAX + 1))); curves->create();
+            curves.reset(cur->newTexture(QRhiTexture::RGBA16F, QSize(LayerStack::LUT, LayerStack::MAX + 2))); curves->create();
             using S = QRhiSampler; lin.reset(cur->newSampler(S::Linear, S::Linear, S::Linear, S::ClampToEdge, S::ClampToEdge)); lin->create();
             near_.reset(cur->newSampler(S::Nearest, S::Linear, S::Linear, S::ClampToEdge, S::ClampToEdge)); near_->create();
             lutS.reset(cur->newSampler(S::Linear, S::Linear, S::None, S::ClampToEdge, S::ClampToEdge, S::ClampToEdge)); lutS->create();
@@ -26,8 +26,19 @@ class ViewRenderer : public QQuickRhiItemRenderer {
     void synchronize(QQuickRhiItem *it) override {
         auto *v = static_cast<Viewport *>(it); auto *d = v->m_doc.data(); img = d ? d->image() : nullptr; prev = d && !img ? d->preview() : QImage();
         rect = v->imageRect(); sharp = v->m_zoom >= 2; if (img) { u.p = Color::params(img->color, d->edit().dev); stack = LayerStack::build(d->edit().layers); } else stack = {};
-        maskShow = v->m_maskView; maskId = d ? d->activeLayer() : QString(); u.opt[0] = img ? 0 : 1;
+        maskShow = v->m_maskView; maskId = d ? d->activeLayer() : QString(); u.opt[2] = img ? float(v->m_helper) : 0; dbShow = -1;
+        db = img ? d->dbStack() : nullptr; const bool on = db && db->on; u.dbo[3] = on ? 1 : 0; std::vector<MaskPtr> first; for (int i = 0; i < 4; i++) { u.dbs[i] = on ? db->strength[i] : 0; u.dbm[i] = 0; if (on && db->mask[i]) { first.push_back(db->mask[i]); u.dbm[i] = float(first.size()); } }
+        if (img && v->m_target >= 0 && v->m_target % 3 < 2) dbShow = v->m_target / 3 * 2 + v->m_target % 3; layerMode = v->m_target < 0;
+        for (auto &l : stack.p) if (l.h.w > 0) l.h.w += float(first.size()); stack.masks.insert(stack.masks.begin(), first.begin(), first.end());
+        if (on) { u.dbo[0] = db->sx; u.dbo[1] = db->sy; u.dbo[2] = db->protect; } else if (img && v->m_helper == 2) { if (!plain || plainFor != img) { DodgeBurn n; n.mask[0] = std::make_shared<Mask>(Mask::sizeFor(img->full), 0); plain = std::make_shared<const DbStack>(DbStack::build(n, *img)); plainFor = img; } db = plain; u.dbo[0] = db->sx; u.dbo[1] = db->sy; } else db.reset(); u.opt[0] = img ? 0 : 1;
         if (lutRev != v->m_lutRev) { disp = v->m_disp; lutRev = v->m_lutRev; u.opt[1] = disp.matrix ? 1 : 0; for (int i = 0; i < 9; i++) u.d[i / 3][i % 3] = disp.m[i]; }
+    }
+    void uploadDb(QRhiResourceUpdateBatch *b) {
+        const QSize z(db->lw, db->lh); if (low->pixelSize() != z) { srb.reset(); low.reset(cur->newTexture(QRhiTexture::RGBA16F, z)); low->create(); }
+        auto half = [](float f) { qfloat16 h(f); uint16_t v; memcpy(&v, &h, 2); return v; }; std::vector<uint16_t> px(size_t(db->lw) * db->lh * 4); for (size_t i = 0; i < px.size() / 4; i++) { px[i * 4] = half(db->low[i * 2]); px[i * 4 + 1] = half(db->low[i * 2 + 1]); }
+        b->uploadTexture(low.get(), QRhiTextureUploadEntry(0, 0, QRhiTextureSubresourceUploadDescription(px.data(), quint32(px.size() * 2))));
+        if (!dbUp || dbUp->ev != db->ev) { std::vector<uint16_t> c(db->ev.size()); for (size_t i = 0; i < c.size(); i++) c[i] = half(db->ev[i]); QRhiTextureSubresourceUploadDescription s(c.data(), quint32(c.size() * 2)); s.setSourceSize({LayerStack::LUT, 1}); s.setDestinationTopLeft({0, LayerStack::MAX + 1}); b->uploadTexture(curves.get(), QRhiTextureUploadEntry(0, 0, s)); }
+        dbUp = db;
     }
     void uploadLayers(QRhiResourceUpdateBatch *b) {
         if (lutsUp != stack.lut) { // krzywe i poziomy
@@ -62,15 +73,18 @@ class ViewRenderer : public QQuickRhiItemRenderer {
         if (lutUp != lutRev && !disp.lut.empty()) { constexpr int N = Output::LUT3D; std::vector<QRhiTextureUploadEntry> e; for (int z = 0; z < N; z++) e.emplace_back(z, 0, QRhiTextureSubresourceUploadDescription(disp.lut.data() + z * N * N * 4, N * N * 8)); QRhiTextureUploadDescription d; d.setEntries(e.begin(), e.end()); b->uploadTexture(lut.get(), d); lutUp = lutRev; }
         if (img && stack.masks.empty() && !masks) { masks.reset(cur->newTextureArray(QRhiTexture::R16, 1, QSize(1, 1))); masks->create(); }
         uploadLayers(b);
+        if (!low) { low.reset(cur->newTexture(QRhiTexture::RGBA16F, QSize(1, 1))); low->create(); }
+        if (db && db != dbUp) uploadDb(b);
         if (tex && masks && (!srb || srbSharp != sharp)) { srb.reset(cur->newShaderResourceBindings()); using B = QRhiShaderResourceBinding; const auto F = B::FragmentStage;
-            srb->setBindings({B::uniformBuffer(0, B::VertexStage | F, ubo.get()), B::sampledTexture(1, F, tex.get(), sharp ? near_.get() : lin.get()), B::sampledTexture(2, F, lut.get(), lutS.get()), B::uniformBuffer(3, F, lbo.get()), B::sampledTexture(4, F, curves.get(), lutS.get()), B::sampledTexture(5, F, masks.get(), lutS.get())}); srb->create(); srbSharp = sharp; }
+            srb->setBindings({B::uniformBuffer(0, B::VertexStage | F, ubo.get()), B::sampledTexture(1, F, tex.get(), sharp ? near_.get() : lin.get()), B::sampledTexture(2, F, lut.get(), lutS.get()), B::uniformBuffer(3, F, lbo.get()), B::sampledTexture(4, F, curves.get(), lutS.get()), B::sampledTexture(5, F, masks.get(), lutS.get()), B::sampledTexture(6, F, low.get(), lutS.get())}); srb->create(); srbSharp = sharp; }
         if (!pipe && srb) { pipe.reset(cur->newGraphicsPipeline()); auto sh = [](const char *n) { QFile f(QString::fromLatin1(n)); if (!f.open(QIODevice::ReadOnly)) qFatal("brak shadera %s", n); return QShader::fromSerialized(f.readAll()); };
             pipe->setTopology(QRhiGraphicsPipeline::TriangleStrip); pipe->setShaderStages({{QRhiShaderStage::Vertex, sh(":/shaders/view.vert.qsb")}, {QRhiShaderStage::Fragment, sh(":/shaders/view.frag.qsb")}});
             pipe->setVertexInputLayout({}); pipe->setSampleCount(renderTarget()->sampleCount()); pipe->setShaderResourceBindings(srb.get()); pipe->setRenderPassDescriptor(renderTarget()->renderPassDescriptor()); if (!pipe->create()) qWarning("Nie można utworzyć potoku GPU"); }
         const float W = out.width(), H = out.height(); memcpy(u.ndc, cur->clipSpaceCorrMatrix().constData(), 64);
         u.rect[0] = 2 * rect.left() / W - 1; u.rect[1] = 1 - 2 * rect.top() / H; u.rect[2] = 2 * rect.right() / W - 1; u.rect[3] = 1 - 2 * rect.bottom() / H;
         b->updateDynamicBuffer(ubo.get(), 0, sizeof u, &u);
-        const int n = int(stack.p.size()); lu.stack[0] = float(n); lu.stack[1] = lu.stack[2] = 0; for (int i = 0; i < n; i++) { lu.l[i] = stack.p[i]; if (maskShow && stack.ids[i] == maskId && stack.p[i].h.w > 0) { lu.stack[1] = stack.p[i].h.w; lu.stack[2] = float(maskShow); } }
+        const int n = int(stack.p.size()); lu.stack[0] = float(n); lu.stack[1] = lu.stack[2] = 0; for (int i = 0; i < n; i++) { lu.l[i] = stack.p[i]; if (maskShow && layerMode && stack.ids[i] == maskId && stack.p[i].h.w > 0) { lu.stack[1] = stack.p[i].h.w; lu.stack[2] = float(maskShow); } }
+        if (maskShow && !layerMode && dbShow >= 0 && u.dbm[dbShow] > 0) { lu.stack[1] = u.dbm[dbShow]; lu.stack[2] = float(maskShow); }
         b->updateDynamicBuffer(lbo.get(), 0, quint32(16 + n * sizeof(glsl::LayerP)), &lu);
         cb->beginPass(renderTarget(), QColor(0x14, 0x14, 0x14), {1, 0}, b);
         if (have && fits && tex && pipe && srb) { cb->setGraphicsPipeline(pipe.get()); cb->setViewport({0, 0, W, H}); cb->setShaderResources(srb.get()); cb->draw(4); }
@@ -103,21 +117,33 @@ void Viewport::wheelEvent(QWheelEvent *e) { zoomTo(m_zoom * std::exp(e->angleDel
 QPointF Viewport::toUv(QPointF p) const { const QRectF r = imageRect(); const QPointF q = p * dpr() - r.topLeft(); return {q.x() / r.width(), q.y() / r.height()}; }
 void Viewport::mousePressEvent(QMouseEvent *e) {
     forceActiveFocus(Qt::MouseFocusReason); m_drag = false;
-    if (!panning() && e->button() == Qt::LeftButton) { if (m_doc) m_doc->beginStroke(toUv(e->position()), {m_size / 2, m_hard, m_op, m_flow, m_hide}); return; }
+    if (!panning() && e->button() == Qt::LeftButton) { if (m_doc) { int t = m_target; bool hide = m_hide; if (m_penDown && m_eraser) { if (t >= 0) t = t / 3 * 3 + 2; else hide = true; } m_doc->beginStroke(toUv(e->position()), {m_size / 2, m_hard, m_op, m_flow, hide, m_pf, m_ps}, m_penDown ? m_pressure : 1, t); } return; }
     m_drag = true; m_grab = m_pos - e->position() * dpr(); setCursor(Qt::ClosedHandCursor); }
 void Viewport::mouseReleaseEvent(QMouseEvent *) { m_drag = false; if (m_doc) m_doc->endStroke(); emit toolChanged(); }
 void Viewport::mouseUngrabEvent() { m_drag = false; if (m_doc) m_doc->endStroke(); }
 void Viewport::keyPressEvent(QKeyEvent *e) { if (e->key() == Qt::Key_Space) { if (!e->isAutoRepeat() && !(m_doc && m_doc->stroking())) { m_space = true; emit toolChanged(); } } else e->ignore(); }
 void Viewport::keyReleaseEvent(QKeyEvent *e) { if (e->key() == Qt::Key_Space) { if (!e->isAutoRepeat()) { m_space = false; emit toolChanged(); } } else e->ignore(); }
 void Viewport::focusOutEvent(QFocusEvent *) { if (m_space) { m_space = false; emit toolChanged(); } }
-void Viewport::mouseMoveEvent(QMouseEvent *e) { if (m_doc && m_doc->stroking()) { m_doc->strokeTo(toUv(e->position())); return; } if (!m_drag) return; m_fit = false; m_pos = m_grab + e->position() * dpr(); layout(); }
+void Viewport::mouseMoveEvent(QMouseEvent *e) { if (m_doc && m_doc->stroking()) { m_doc->strokeTo(toUv(e->position()), m_penDown ? m_pressure : 1); return; } if (!m_drag) return; m_fit = false; m_pos = m_grab + e->position() * dpr(); layout(); }
 void Viewport::mouseDoubleClickEvent(QMouseEvent *e) { if (!panning()) { mousePressEvent(e); return; } m_fit ? zoomTo(1, e->position()) : fit(); }
 void Viewport::geometryChange(const QRectF &n, const QRectF &o) { QQuickRhiItem::geometryChange(n, o); layout(); }
 void Viewport::refreshLut() {
     const QByteArray icc = window() ? Output::monitorProfile(reinterpret_cast<void *>(window()->winId())) : QByteArray();
     if (m_lutRev && icc == m_icc) return; m_icc = icc; m_disp = Output::display(icc); ++m_lutRev; update();
 }
+// Naciśnięcie i puszczenie idą zwykłą drogą (Qt zamienia je na mysz, więc przyciski działają); ruch w trakcie malowania bierzemy
+// wprost ze zdarzeń pióra: pełna częstotliwość tabletu, dokładna pozycja i nacisk.
+bool Viewport::eventFilter(QObject *o, QEvent *e) {
+    if (o == m_win && (e->type() == QEvent::TabletPress || e->type() == QEvent::TabletMove || e->type() == QEvent::TabletRelease)) {
+        auto *t = static_cast<QTabletEvent *>(e); m_pressure = std::clamp(t->pressure(), 0., 1.);
+        if (e->type() == QEvent::TabletPress) { m_penDown = true; m_eraser = t->pointerType() == QPointingDevice::PointerType::Eraser; if (!m_penSeen) { m_penSeen = true; emit toolChanged(); } }
+        if (e->type() == QEvent::TabletRelease) m_penDown = false;
+        if (e->type() == QEvent::TabletMove && m_penDown && m_doc && m_doc->stroking()) { m_doc->strokeTo(toUv(mapFromScene(t->position())), m_pressure); e->accept(); return true; }
+        e->ignore();
+    }
+    return QQuickRhiItem::eventFilter(o, e);
+}
 void Viewport::itemChange(ItemChange c, const ItemChangeData &d) {
     QQuickRhiItem::itemChange(c, d);
-    if (c == ItemSceneChange) { disconnect(m_sc); if (d.window) { m_sc = connect(d.window, &QWindow::screenChanged, this, [this] { refreshLut(); layout(); }); QMetaObject::invokeMethod(this, &Viewport::refreshLut, Qt::QueuedConnection); } }
+    if (c == ItemSceneChange) { if (m_win) m_win->removeEventFilter(this); m_win = d.window; if (m_win) m_win->installEventFilter(this); disconnect(m_sc); if (d.window) { m_sc = connect(d.window, &QWindow::screenChanged, this, [this] { refreshLut(); layout(); }); QMetaObject::invokeMethod(this, &Viewport::refreshLut, Qt::QueuedConnection); } }
 }

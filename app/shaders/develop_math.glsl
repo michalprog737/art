@@ -16,11 +16,21 @@ FN float baseTone(float x, float peak) {
     float t = pow(max(x, 0.0f), 2.45f), q = pow(max(peak, 1.0f), 2.45f);
     return min(1.0f, t / (t + 0.0752f) * (q + 0.0752f) / q);
 }
-FN vec3 developPixel(vec3 cam, DevParams p) {
+FN float workLum(vec3 c, DevParams p) {
+    return lum(vec3(p.m0.x * c.x + p.m0.y * c.y + p.m0.z * c.z, p.m1.x * c.x + p.m1.y * c.y + p.m1.z * c.z, p.m2.x * c.x + p.m2.y * c.y + p.m2.z * c.z));
+}
+// ——— dodge & burn ——— jasność w skali krzywych: taka, jaką widać przy zerowej ekspozycji
+FN float dbTone(vec3 cam, DevParams p) { return baseTone(enc1(workLum(cam, p)), 1.0f); }
+// m: maski × siła (makro dodge, makro burn, mikro dodge, mikro burn); cl: krzywe dla jasności wygładzonej, cp: dla piksela
+FN float dbEv(vec4 m, vec4 cl, vec4 cp, float microLow, float protect) {
+    return m.x * cl.x + m.y * cl.y + m.z * cp.z + m.w * cp.w - protect * microLow;
+}
+FN vec3 developPixel(vec3 cam, float gain, DevParams p) { // gain: rozjaśnienie z dodge & burn
     float clipAmt = smoothstep(0.92f, 1.0f, max(cam.x, max(cam.y, cam.z))) * smoothstep(0.55f, 0.95f, min(cam.x, min(cam.y, cam.z)));
     vec3 c = cam * vec3(p.wb.x, p.wb.y, p.wb.z);
     float mx = max(c.x, max(c.y, c.z));
     c = mix(c, vec3(mx, mx, mx), clipAmt); // przepalenia zostają neutralne po zmianie balansu bieli
+    c = c * gain; // po ocenie przepaleń, żeby dodge nie udawał prześwietlenia
     vec3 r = vec3(p.m0.x * c.x + p.m0.y * c.y + p.m0.z * c.z, p.m1.x * c.x + p.m1.y * c.y + p.m1.z * c.z,
                   p.m2.x * c.x + p.m2.y * c.y + p.m2.z * c.z);
     r = r * p.wb.w;

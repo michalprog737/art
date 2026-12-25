@@ -1,4 +1,5 @@
 #include "RawImage.h"
+#include "DodgeBurn.h"
 #include <QColorSpace>
 #include <QFile>
 #include <QTransform>
@@ -63,6 +64,6 @@ RawPtr RawLoader::load(const QString &path, bool half, QString *error) {
     std::vector<uint16_t> h(65536); for (int i = 0; i < 65536; i++) { qfloat16 f(i / 65535.f); memcpy(&h[i], &f, 2); }
     auto *src = reinterpret_cast<const uint16_t *>(im->data); const uint16_t one = h[65535]; const int w = im->width;
     parallelRows(out->height, [&](int a, int b) { for (size_t i = size_t(a) * w; i < size_t(b) * w; i++) { for (int c = 0; c < 3; c++) out->px[i * 4 + c] = h[src[i * 3 + c]]; out->px[i * 4 + 3] = one; } });
-    LibRaw::dcraw_clear_mem(im);
+    LibRaw::dcraw_clear_mem(im); buildTone(*out);
     return out;
 }
