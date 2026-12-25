@@ -43,7 +43,7 @@ jobs:
         timeout-minutes: 12
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -G Ninja -S app -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\lico-env\Library && ninja -C build"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -G Ninja -S app -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:\lico-env\Library && ninja -k 0 -C build"
           if ($LASTEXITCODE) { exit 1 }
       - name: Paczka
         run: |

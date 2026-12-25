@@ -9,7 +9,7 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 static const QStringList RAW_EXT{"*.arw", "*.sr2", "*.srf", "*.dng", "*.cr2", "*.cr3", "*.nef", "*.raf", "*.orf", "*.rw2"};
-static const QCollator &collator() { static const QCollator c = [] { QCollator k(QLocale(QLocale::Polish)); k.setNumericMode(true); k.setCaseSensitivity(Qt::CaseInsensitive); return k; }(); return c; }
+static const QCollator &collator() { static const QCollator c = [] { QCollator k{QLocale{QLocale::Polish}}; k.setNumericMode(true); k.setCaseSensitivity(Qt::CaseInsensitive); return k; }(); return c; }
 PhotoModel::PhotoModel(QObject *p) : QAbstractListModel(p) {
     m_pool.setMaxThreadCount(1); m_rescan.setSingleShot(true); m_rescan.setInterval(700);
     connect(&m_watch, &QFileSystemWatcher::directoryChanged, this, [this] { m_rescan.start(); });
