@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8">
+<title>Lico makieta interfejsu</title>
+<meta name="claude:search" content="Klikalna makieta programu Lico do obróbki portretów RAW, podobnego do Lightrooma i Photoshopa. Można przeglądać zdjęcia, wywoływać je, malować maski piórem z naciskiem, używać krzywych, poziomów, frequency separation oraz dodge and burn i synchronizować ustawienia. Neutralny, ciemnoszary interfejs.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body data-mode="retouch">
+<header>
+  <h1>Lico</h1>
+  <nav aria-label="Tryb pracy">
+    <button data-mode-btn="browse">Przeglądaj</button><button data-mode-btn="develop">Wywołaj</button><button data-mode-btn="retouch">Retuszuj</button>
+  </nav>
+  <div class="acts">
+    <button class="ic" id="undo" title="Cofnij (Ctrl+Z)" aria-label="Cofnij"></button>
+    <button class="ic" id="redo" title="Ponów (Ctrl+Shift+Z)" aria-label="Ponów"></button>
+    <button class="ic" id="cmp" title="Przed / po (\)" aria-label="Porównaj przed i po"></button>
+    <button id="syncBtn">Synchronizuj</button>
+    <button id="expBtn" class="pri">Eksportuj</button>
+  </div>
+</header>
+<main>
+  <aside id="folders" aria-label="Foldery"></aside>
+  <section id="browser" aria-label="Zdjęcia"><div class="bar" id="bbar"></div><div id="grid"></div></section>
+  <div id="tools" role="toolbar" aria-label="Narzędzia"></div>
+  <section id="view" aria-label="Podgląd zdjęcia">
+    <canvas id="cv"></canvas><div id="ring"></div><div id="split"><i></i></div>
+    <div id="nogl" hidden>Podgląd wymaga WebGL 2. Włącz akcelerację sprzętową w przeglądarce.</div>
+    <div id="meta"></div>
+    <div id="zoom"><button data-z="fit">Dopasuj</button><button data-z="1">100%</button><output id="zv"></output></div>
+    <div id="hud"></div>
+  </section>
+  <aside id="panel" aria-label="Ustawienia"><canvas id="hist" width="296" height="72" aria-label="Histogram"></canvas><div id="props"></div><div id="stack"></div></aside>
+  <footer id="strip" aria-label="Taśma zdjęć"></footer>
+</main>
+<dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<input type="file" id="file" multiple accept=".arw,image/jpeg,image/png,image/webp" hidden>
+<script src="portrait.js"></script><script src="engine.js"></script><script src="app.js"></script>
+</body></html>
