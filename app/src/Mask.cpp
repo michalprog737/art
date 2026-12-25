@@ -1,8 +1,8 @@
 #include "Mask.h"
 #include "RawImage.h"
 #include <QDataStream>
-#include <QFile>
-#include <QSaveFile>
+#include "Files.h"
+#include <QIODevice>
 #include <QTransform>
 #include <QUuid>
 Mask::Mask(QSize s, uint16_t v) : w(s.width()), h(s.height()), cols((w + TS - 1) / TS), rows((h + TS - 1) / TS), base(v), t(size_t(cols) * rows) { newUid(); }
@@ -52,13 +52,12 @@ static MaskPtr get(QDataStream &s) { QString id; qint32 w, h; quint16 b; quint32
 QByteArray Mask::pack() const { QByteArray b; QDataStream s(&b, QIODevice::WriteOnly); s.setVersion(QDataStream::Qt_6_5); put(s, *this); return b; }
 MaskPtr Mask::unpack(const QByteArray &b) { QDataStream s(b); s.setVersion(QDataStream::Qt_6_5); return get(s); }
 bool Mask::save(const QString &photo, const std::vector<MaskPtr> &ms) {
-    const QString p = pathFor(photo); if (ms.empty()) { QFile f(p); return !f.exists() || f.remove(); }
-    QSaveFile f(p); if (!f.open(QIODevice::WriteOnly)) return false;
-    QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); s << MAGIC << quint32(1) << quint32(ms.size()); for (auto &m : ms) put(s, *m); return s.status() == QDataStream::Ok && f.commit();
+    const QString p = pathFor(photo); if (ms.empty()) return Files::drop(p);
+    QByteArray b; QDataStream s(&b, QIODevice::WriteOnly); s.setVersion(QDataStream::Qt_6_5); s << MAGIC << quint32(1) << quint32(ms.size()); for (auto &m : ms) put(s, *m); return Files::put(p, b);
 }
 QHash<QString, MaskPtr> Mask::load(const QString &photo) {
-    QHash<QString, MaskPtr> o; QFile f(pathFor(photo)); if (!f.open(QIODevice::ReadOnly)) return o;
-    QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); quint32 mg, v, n; s >> mg >> v >> n; if (mg != MAGIC || v != 1 || n > 256) return o;
+    QHash<QString, MaskPtr> o; const QByteArray b = Files::get(pathFor(photo)); if (b.isEmpty()) return o;
+    QDataStream s(b); s.setVersion(QDataStream::Qt_6_5); quint32 mg, v, n; s >> mg >> v >> n; if (mg != MAGIC || v != 1 || n > 256) return o;
     while (n--) { const auto m = get(s); if (!m) break; o[m->uid] = m; } return o;
 }
 void DabPath::to(QPointF p, double pr, std::vector<Dab> &d) {

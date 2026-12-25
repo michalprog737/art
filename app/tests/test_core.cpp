@@ -3,6 +3,7 @@
 #include "Psd.h"
 #include <QtEndian>
 #include <QBuffer>
+#include <thread>
 #include <QJsonDocument>
 #include "Sidecar.h"
 #include <QColorSpace>
@@ -251,6 +252,10 @@ private slots:
         QTemporaryDir d; const QString p = d.filePath("a.psd"); Edit e(Develop::defaults(im->color)); Layer g = picLayer(Picture::decode(png(logo())), 50), bw = Layer::make(Layer::BlackWhite), cv = Layer::make(Layer::Curves); g.mask = std::make_shared<Mask>(Mask::sizeFor(im->full), 40000); bw.clip = true; e.layers = {g, bw, cv}; QCOMPARE(Output::save(*im, e, {p}), QString()); const QByteArray f = bytes(p); const qsizetype at = f.indexOf("Lr16") + 8; QDataStream q(f); q.device()->seek(at); auto u16 = [&] { quint16 v; q >> v; return int(v); }; auto u32 = [&] { quint32 v; q >> v; return v; }; const int n = u16(); QCOMPARE(n, 4);
         QList<int> clip; QList<QList<int>> ch; std::vector<std::vector<quint32>> len; for (int i = 0; i < n; i++) { q.skipRawData(16); QList<int> c; std::vector<quint32> z; for (int k = u16(); k; k--) { c << qint16(u16()); z.push_back(u32()); } ch << c; len.push_back(z); q.skipRawData(8); quint8 op, cl, fl, x; q >> op >> cl >> fl >> x; clip << cl; q.skipRawData(u32()); } QCOMPARE(clip, (QList<int>{0, 0, 1, 0})); QCOMPARE(ch[1], (QList<int>{-1, 0, 1, 2, -2}));
         for (quint32 z : len[0]) q.skipRawData(z); QCOMPARE(u16(), 3); const int w = im->width, h = im->height; QByteArray z(4, 0); qToBigEndian(quint32(w * h * 2), z.data()); z += f.mid(q.device()->pos(), len[1][0] - 2); const QByteArray a = qUncompress(z); QCOMPARE(a.size(), qsizetype(w) * h * 2); auto alpha = [&](int x, int y) { uint16_t v = 0; for (int i = 0; i <= x; i++) v = uint16_t(v + qFromBigEndian<quint16>(a.constData() + (qsizetype(y) * w + i) * 2)); return v; }; QCOMPARE(alpha(w * 45 / 100, h / 2), uint16_t(65535)); QCOMPARE(alpha(5, 5), uint16_t(0)); QVERIFY(std::abs(alpha(w * 6 / 10, h * 6 / 10) - 32896) < 100);
+    }
+    void readingNeverBlocksSaving() { // miniatury czytają te same pliki w trakcie zapisu; na Windows bez blokady zapis się nie udawał
+        QTemporaryDir d; const QString p = d.filePath("a.arw"); std::atomic<bool> stop{false}; std::vector<std::thread> t; for (int i = 0; i < 3; i++) t.emplace_back([&] { while (!stop) Sidecar::load(p).edit(p, Develop()); }); int bad = 0; Edit e; e.layers = {picLayer(Picture::decode(png(logo())))}; e.layers[0].mask = std::make_shared<Mask>(QSize(300, 200), 9000);
+        for (int i = 0; i < 60; i++) { bool ok = false; const bool on = i % 2 == 0; bad += !Mask::save(p, on ? std::vector<MaskPtr>{e.layers[0].mask} : std::vector<MaskPtr>{}); bad += !Picture::save(p, on ? e.pics() : std::vector<PicturePtr>{}); Sidecar::update(p, [&](Sidecar &s) { s.setEdit(on ? e : Edit(), Develop()); }, &ok); bad += !ok; } stop = true; for (auto &x : t) x.join(); QCOMPARE(bad, 0); QVERIFY(!QFile::exists(Sidecar::pathFor(p)) && !QFile::exists(Picture::pathFor(p)));
     }
 };
 QTEST_MAIN(T)

@@ -1,13 +1,12 @@
 #include "Picture.h"
+#include "Files.h"
 #include "Output.h"
 #include <QBuffer>
 #include <QColorSpace>
 #include <QDataStream>
-#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QMutex>
-#include <QSaveFile>
 #include <QUuid>
 std::array<float, 3> workColor(double r, double g, double b) {
     static const double M[] = {.6274039, .3292830, .0433131, .0690973, .9195404, .0113623, .0163914, .0880133, .8955953}; const double v[] = {r, g, b}; double k[3]; std::array<float, 3> o;
@@ -75,16 +74,16 @@ PicturePtr Picture::unpack(const QByteArray &b) {
     remember(p); return p;
 }
 static std::vector<std::pair<QString, QByteArray>> records(const QString &photo, bool data) { // najpierw spis, żeby porównać zawartość bez czytania obrazów
-    std::vector<std::pair<QString, QByteArray>> o; QFile f(Picture::pathFor(photo)); if (!f.open(QIODevice::ReadOnly)) return o; QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); quint32 mg, v; QStringList ids; s >> mg >> v >> ids; if (mg != MAGIC || v != 1 || s.status() != QDataStream::Ok || ids.size() > 256) return o;
+    std::vector<std::pair<QString, QByteArray>> o; const QByteArray all = Files::get(Picture::pathFor(photo), data ? -1 : 1 << 16); if (all.isEmpty()) return o; QDataStream s(all); s.setVersion(QDataStream::Qt_6_5); quint32 mg, v; QStringList ids; s >> mg >> v >> ids; if (mg != MAGIC || v != 1 || s.status() != QDataStream::Ok || ids.size() > 256) return o;
     for (auto &i : ids) { QByteArray b; if (data) { s >> b; if (s.status() != QDataStream::Ok) break; } o.push_back({i, b}); } return o;
 }
 bool Picture::save(const QString &photo, const std::vector<PicturePtr> &ps, bool keepOld) {
     const QString p = pathFor(photo); QHash<QString, PicturePtr> want; for (auto &x : ps) want[x->uid] = x; auto have = records(photo, false);
-    if (want.isEmpty() && !keepOld) { QFile f(p); return !f.exists() || f.remove(); }
+    if (want.isEmpty() && !keepOld) return Files::drop(p);
     bool same = true; for (auto k = want.cbegin(); k != want.cend(); ++k) same = same && std::any_of(have.begin(), have.end(), [&](auto &h) { return h.first == k.key(); }); if (same && (keepOld || qsizetype(have.size()) == want.size())) return true;
     have = records(photo, true); QStringList ids; std::vector<QByteArray> body; for (auto &h : have) if (keepOld || want.contains(h.first)) { ids << h.first; body.push_back(h.second); want.remove(h.first); }
     for (auto &x : want) { ids << x->uid; body.push_back(x->pack()); remember(x); }
-    QSaveFile f(p); if (!f.open(QIODevice::WriteOnly)) return false; QDataStream s(&f); s.setVersion(QDataStream::Qt_6_5); s << MAGIC << quint32(1) << ids; for (auto &b : body) s << b; return s.status() == QDataStream::Ok && f.commit();
+    QByteArray all; QDataStream s(&all, QIODevice::WriteOnly); s.setVersion(QDataStream::Qt_6_5); s << MAGIC << quint32(1) << ids; for (auto &b : body) s << b; return Files::put(p, all);
 }
 QHash<QString, PicturePtr> Picture::load(const QString &photo) {
     QHash<QString, PicturePtr> o; bool all = true; for (auto &r : records(photo, false)) if (auto k = known(r.first)) o[r.first] = k; else all = false;

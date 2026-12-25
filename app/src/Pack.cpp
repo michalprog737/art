@@ -1,6 +1,6 @@
 #include "Pack.h"
 #include <QFile>
-#include <QSaveFile>
+#include "Files.h"
 static QStringList fields(int g) {
     QStringList k; if (g & Pack::White) k << "temp" << "tint"; if (g & Pack::Exposure) k << "exposure"; if (g & Pack::Tone) k << "contrast" << "highlights" << "shadows" << "whites" << "blacks"; if (g & Pack::Colour) k << "vibrance" << "saturation"; return k;
 }
@@ -35,8 +35,8 @@ Pack Pack::fromJson(const QJsonObject &o) {
     p.radius = num("radius", p.radius); p.smooth = num("smooth", p.smooth); p.strength = num("strength", p.strength); return p;
 }
 static const char *KEYS[] = {"develop", "layers", "retouch"};
-static QByteArray maskFile(const QString &photo) { QFile f(Mask::pathFor(photo)); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }
-static bool putMaskFile(const QString &photo, const QByteArray &b) { const QString p = Mask::pathFor(photo); if (b.isEmpty()) return !QFile::exists(p) || QFile::remove(p); QSaveFile f(p); return f.open(QIODevice::WriteOnly) && f.write(b) == b.size() && f.commit(); }
+static QByteArray maskFile(const QString &photo) { return Files::get(Mask::pathFor(photo)); }
+static bool putMaskFile(const QString &photo, const QByteArray &b) { const QString p = Mask::pathFor(photo); return b.isEmpty() ? Files::drop(p) : Files::put(p, b); }
 Pack::Result Pack::save(const QString &photo, Backup *out) const {
     Backup b; b.photo = photo; Result r = Done; std::vector<MaskPtr> masks; bool ok = true, saved = false;
     const Sidecar s = Sidecar::update(photo, [&](Sidecar &s) { // brakujące pola znaczą „jak w aparacie”, więc nie trzeba otwierać pliku RAW
@@ -52,5 +52,5 @@ Pack::Result Pack::save(const QString &photo, Backup *out) const {
 }
 bool Pack::restore(const Backup &b) {
     bool same = false, ok = false; Sidecar::update(b.photo, [&](Sidecar &s) { if (s.developKey() != b.after) return; same = !b.touched || b.masks.isEmpty() || putMaskFile(b.photo, b.masks); if (same) for (auto *k : KEYS) { if (b.root.contains(k)) s.root[k] = b.root[k]; else s.root.remove(k); } }, &ok);
-    if (same && ok && b.touched && b.masks.isEmpty()) putMaskFile(b.photo, {}); if (same && ok && b.touched && !b.pics) QFile::remove(Picture::pathFor(b.photo)); return same && ok;
+    if (same && ok && b.touched && b.masks.isEmpty()) putMaskFile(b.photo, {}); if (same && ok && b.touched && !b.pics) Files::drop(Picture::pathFor(b.photo)); return same && ok;
 }

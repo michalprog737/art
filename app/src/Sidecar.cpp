@@ -1,9 +1,8 @@
 #include "Sidecar.h"
 #include <QCryptographicHash>
-#include <QFile>
+#include "Files.h"
 #include <QJsonDocument>
 #include <QMutex>
-#include <QSaveFile>
 static const char *FIELDS[] = {"temp", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "vibrance", "saturation"};
 double limitedParam(const QString &n, double v) {
     if (!std::isfinite(v)) return 0;
@@ -14,12 +13,11 @@ double limitedParam(const QString &n, double v) {
 }
 void applyJson(Develop &d, const QJsonObject &o) { for (auto *k : FIELDS) { const QString n = QLatin1String(k); if (o[n].isDouble()) *d.field(n) = limitedParam(n, o[n].toDouble()); } }
 QJsonObject toJson(const Develop &d) { Develop c = d; QJsonObject o; for (auto *k : FIELDS) o[QLatin1String(k)] = *c.field(QLatin1String(k)); return o; }
-Sidecar Sidecar::load(const QString &p) { Sidecar s; QFile f(pathFor(p)); if (f.open(QIODevice::ReadOnly)) s.root = QJsonDocument::fromJson(f.readAll()).object(); return s; }
+Sidecar Sidecar::load(const QString &p) { Sidecar s; s.root = QJsonDocument::fromJson(Files::get(pathFor(p))).object(); return s; }
 bool Sidecar::save(const QString &p) const {
     QJsonObject r = root; r.remove("version");
-    if (r.isEmpty()) { QFile f(pathFor(p)); return !f.exists() || f.remove(); }
-    r["version"] = 1; const QByteArray b = QJsonDocument(r).toJson(); QSaveFile f(pathFor(p));
-    return f.open(QIODevice::WriteOnly) && f.write(b) == b.size() && f.commit();
+    if (r.isEmpty()) return Files::drop(pathFor(p));
+    r["version"] = 1; return Files::put(pathFor(p), QJsonDocument(r).toJson());
 }
 Sidecar Sidecar::update(const QString &p, const std::function<void(Sidecar &)> &fn, bool *ok) { static QMutex m; QMutexLocker l(&m); Sidecar s = load(p); fn(s); const bool r = s.save(p); if (ok) *ok = r; return s; }
 void Sidecar::setEdit(const Edit &e, const Develop &def) { setDevelop(e.dev == def ? QJsonObject() : toJson(e.dev)); QJsonArray a; for (auto &l : e.layers) a << l.json(); if (a.isEmpty()) root.remove("layers"); else root["layers"] = a; const auto d = e.db.json(); if (d.isEmpty()) root.remove("dodgeBurn"); else root["dodgeBurn"] = d; const auto r = e.rt.json(); if (r.isEmpty()) root.remove("retouch"); else root["retouch"] = r; }
