@@ -14,7 +14,7 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: env
         with: { path: 'C:\lico-env', key: win-qt69-v1 }
       - name: Pobranie micromamba
@@ -30,8 +30,11 @@ jobs:
         run: |
           $env:MAMBA_ROOT_PREFIX = 'C:\mm'; $env:CI = 'true'
           $m = (Get-ChildItem mm -Recurse -Filter micromamba.exe | Select-Object -First 1).FullName
-          & $m create -y --no-rc --no-progress-bars -p C:\lico-env -c conda-forge --override-channels qt6-main=6.9 libraw lcms2 libtiff ninja cmake
+          & $m create -y --no-rc -p C:\lico-env -c conda-forge --override-channels qt6-main=6.9 libraw lcms2 libtiff ninja cmake
           if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/cache/save@v4
+        if: steps.env.outputs.cache-hit != 'true'
+        with: { path: 'C:\lico-env', key: win-qt69-v1 }
       - name: Ścieżki
         run: |
           "C:\lico-env\Library\bin" | Out-File -Append $env:GITHUB_PATH
@@ -44,10 +47,10 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
       - name: Paczka
         run: |
-          $lib = "C:\lico-env\Library"
           mkdir dist\Lico | Out-Null
           cp build\lico.exe dist\Lico\Lico.exe
-          cmake "-DEXE=build/lico.exe" "-DLIB=$($lib.Replace('\','/'))" "-DOUT=dist/Lico" -P app/deploy.cmake
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -DEXE=build/lico.exe -DLIB=C:/lico-env/Library -DOUT=dist/Lico -P app/deploy.cmake"
           if ($LASTEXITCODE) { exit 1 }
           python app/tests/make_dng.py test.dng
       - name: Testy

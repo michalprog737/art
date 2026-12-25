@@ -7,7 +7,6 @@
 #include <qfloat16.h>
 #include <tiffio.h>
 #ifdef Q_OS_WIN
-#define NOMINMAX
 #include <windows.h>
 #include <icm.h>
 #endif

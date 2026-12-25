@@ -13,6 +13,9 @@ file(GET_RUNTIME_DEPENDENCIES EXECUTABLES "${EXE}" MODULES ${mods} DIRECTORIES "
   RESOLVED_DEPENDENCIES_VAR deps UNRESOLVED_DEPENDENCIES_VAR miss
   PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-" POST_EXCLUDE_REGEXES "[Ss]ystem32")
 file(COPY ${deps} DESTINATION "${OUT}")
+# biblioteki uruchomieniowe Visual C++, których może brakować na komputerze użytkownika
+file(GLOB vc "${LIB}/../vcruntime140*.dll" "${LIB}/../msvcp140*.dll" "${LIB}/../concrt140.dll" "${LIB}/../vcomp140.dll")
+file(COPY ${vc} DESTINATION "${OUT}")
 file(WRITE "${OUT}/qt.conf" "[Paths]\nPrefix=.\nPlugins=plugins\nQmlImports=qml\n")
 list(LENGTH deps n)
 message(STATUS "Biblioteki: ${n}; brakujące: ${miss}")
