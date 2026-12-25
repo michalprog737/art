@@ -1,0 +1,30 @@
+#include "Document.h"
+#include "Viewport.h"
+#include <QCommandLineParser>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QQmlApplicationEngine>
+#include <QQuickStyle>
+#include <QQuickWindow>
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv); app.setApplicationName("Lico"); app.setOrganizationName("Lico"); app.setApplicationVersion("0.1");
+    QCommandLineParser cl; cl.addHelpOption(); cl.addPositionalArgument("plik", "Zdjęcie RAW");
+    QCommandLineOption ex("export", "Eksport bez okna", "plik"), sh("screenshot", "Zrzut okna i wyjście", "plik"), st("set", "Ustawienie, np. exposure=1", "nazwa=wartość"); cl.addOptions({ex, sh, st}); cl.process(app);
+    const QString file = cl.positionalArguments().value(0);
+    if (cl.isSet(ex)) {
+        QString e; auto im = RawLoader::load(file, false, &e); if (!im) { qCritical("%s", qPrintable(e)); return 1; }
+        Develop d = Develop::defaults(im->color); for (auto &s : cl.values(st)) if (auto *f = d.field(s.section('=', 0, 0))) *f = s.section('=', 1).toDouble();
+        e = Output::save(*im, d, {cl.value(ex)}); if (!e.isEmpty()) { qCritical("%s", qPrintable(e)); return 1; }
+        qInfo("%s %dx%d %.0fK %.0f", qPrintable(im->camera), im->width, im->height, im->color.temp, im->color.tint); return 0;
+    }
+    for (auto *f : {"Regular", "Medium", "SemiBold"}) QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Geist-%1.ttf").arg(QLatin1String(f)));
+    QFont font("Geist"); font.setPixelSize(14); app.setFont(font); QQuickStyle::setStyle("Basic");
+    QQmlApplicationEngine en; QObject::connect(&en, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    en.loadFromModule("Lico", "Main"); if (en.rootObjects().isEmpty()) return 1;
+    auto *w = qobject_cast<QQuickWindow *>(en.rootObjects().first()); auto *doc = w->findChild<Document *>();
+    if (!file.isEmpty()) doc->open(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
+    if (cl.isSet(sh)) { auto *t = new QTimer(&app); QObject::connect(t, &QTimer::timeout, &app, [&, t] { if (!file.isEmpty() && (!doc->fullLoaded() || doc->busy())) return; t->stop(); for (auto &s : cl.values(st)) doc->setParam(s.section('=', 0, 0), s.section('=', 1).toDouble()); QTimer::singleShot(700, &app, [&] { app.exit(w->grabWindow().save(cl.value(sh)) ? 0 : 1); }); }); t->start(100); }
+    return app.exec();
+}

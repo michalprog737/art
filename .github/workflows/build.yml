@@ -1,0 +1,57 @@
+name: Lico
+on:
+  push:
+    paths: ['app/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zależności (Qt, LibRaw, lcms2)
+        run: |
+          curl.exe -sfL -o mm.tar.bz2 https://conda.anaconda.org/conda-forge/win-64/micromamba-2.3.0-0.tar.bz2
+          mkdir mm | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf mm.tar.bz2 -C mm
+          & (Get-ChildItem mm -Recurse -Filter micromamba.exe).FullName create -y -q -p "$env:RUNNER_TEMP\env" -c conda-forge --override-channels qt6-main=6.9 libraw lcms2 libtiff ninja cmake
+          if ($LASTEXITCODE) { exit 1 }
+          "$env:RUNNER_TEMP\env\Library\bin" | Out-File -Append $env:GITHUB_PATH
+          "$env:RUNNER_TEMP\env\Library\lib\qt6\bin" | Out-File -Append $env:GITHUB_PATH
+      - name: Budowa
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cmake -G Ninja -S app -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=%RUNNER_TEMP%\env\Library && ninja -C build"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Paczka
+        run: |
+          $lib = "$env:RUNNER_TEMP\env\Library"
+          mkdir dist\Lico | Out-Null
+          cp build\lico.exe dist\Lico\Lico.exe
+          cmake "-DEXE=build/lico.exe" "-DLIB=$($lib.Replace('\','/'))" "-DOUT=dist/Lico" -P app/deploy.cmake
+          if ($LASTEXITCODE) { exit 1 }
+          python app/tests/make_dng.py test.dng
+      - name: Testy
+        run: |
+          $env:LICO_TEST_RAW = "$pwd\test.dng"; $env:LICO_SHOT = "$pwd\win"; $env:QSG_RHI_PREFER_SOFTWARE_RENDERER = "1"
+          # testy korzystają wyłącznie z plików paczki, nie ze środowiska budowy
+          cp build\test_core.exe, build\test_ui.exe dist\Lico
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $bad = 0
+          foreach ($t in 'test_core', 'test_ui') {
+            $p = Start-Process "dist\Lico\$t.exe" -ArgumentList '-o', "$t.txt,txt" -PassThru; $null = $p.Handle
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); echo "$t: przekroczony czas"; $bad = 1 } elseif ($p.ExitCode) { echo "$t: kod $($p.ExitCode)"; $bad = 1 }
+            if (Test-Path "$t.txt") { Get-Content "$t.txt" -Encoding utf8 }
+          }
+          rm dist\Lico\test_*.exe
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: zrzuty, path: 'win*.png', if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: Lico-Windows, path: dist, if-no-files-found: error }

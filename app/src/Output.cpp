@@ -1,0 +1,95 @@
+#include "Output.h"
+#include <QColorSpace>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QFile>
+#include <lcms2.h>
+#include <qfloat16.h>
+#include <tiffio.h>
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#include <icm.h>
+#endif
+namespace Output {
+static QByteArray dump(cmsHPROFILE p) { cmsUInt32Number n = 0; cmsSaveProfileToMem(p, nullptr, &n); QByteArray b(n, 0); cmsSaveProfileToMem(p, b.data(), &n); cmsCloseProfile(p); return b; }
+static QByteArray rgbProfile(const char *name, cmsCIExyY w, cmsCIExyYTRIPLE pr, double g) {
+    cmsToneCurve *c = cmsBuildGamma(nullptr, g), *t[3] = {c, c, c}; cmsHPROFILE p = cmsCreateRGBProfile(&w, &pr, t); cmsFreeToneCurve(c);
+    cmsMLU *m = cmsMLUalloc(nullptr, 1); cmsMLUsetASCII(m, "en", "US", name); cmsWriteTag(p, cmsSigProfileDescriptionTag, m); cmsMLUfree(m); return dump(p);
+}
+static const cmsCIExyY D65{0.3127, 0.3290, 1}, D50{0.3457, 0.3585, 1};
+QByteArray workProfile() { return rgbProfile("Lico work", D65, {{0.708, 0.292, 1}, {0.170, 0.797, 1}, {0.131, 0.046, 1}}, 2.2); }
+QByteArray iccProfile(Space s) {
+    if (s == AdobeRGB) return rgbProfile("Adobe RGB (1998) compatible", D65, {{0.64, 0.33, 1}, {0.21, 0.71, 1}, {0.15, 0.06, 1}}, 2.19921875);
+    if (s == ProPhoto) return rgbProfile("ProPhoto RGB compatible", D50, {{0.7347, 0.2653, 1}, {0.1596, 0.8404, 1}, {0.0366, 0.0001, 1}}, 1.8);
+    return dump(cmsCreate_sRGBProfile());
+}
+struct Xf { // przekształcenie barw; NOCACHE = bezpieczne wielowątkowo
+    cmsHTRANSFORM t = nullptr;
+    Xf(const QByteArray &dst, cmsUInt32Number in, cmsUInt32Number out) {
+        QByteArray w = workProfile(); auto a = cmsOpenProfileFromMem(w.constData(), w.size()), b = cmsOpenProfileFromMem(dst.constData(), dst.size());
+        if (a && b && cmsGetColorSpace(b) == cmsSigRgbData) t = cmsCreateTransform(a, in, b, out, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOCACHE | cmsFLAGS_BLACKPOINTCOMPENSATION | cmsFLAGS_HIGHRESPRECALC);
+        if (a) cmsCloseProfile(a); if (b) cmsCloseProfile(b);
+    }
+    ~Xf() { if (t) cmsDeleteTransform(t); }
+};
+std::vector<uint16_t> displayLut(const QByteArray &icc) {
+    constexpr int N = 33; std::vector<float> in(N * N * N * 3), out(in.size());
+    for (int b = 0, i = 0; b < N; b++) for (int g = 0; g < N; g++) for (int r = 0; r < N; r++) { in[i++] = r / 32.f; in[i++] = g / 32.f; in[i++] = b / 32.f; }
+    auto x = std::make_unique<Xf>(icc.isEmpty() ? iccProfile(SRGB) : icc, TYPE_RGB_FLT, TYPE_RGB_FLT);
+    if (!x->t) x = std::make_unique<Xf>(iccProfile(SRGB), TYPE_RGB_FLT, TYPE_RGB_FLT); // uszkodzony profil monitora
+    cmsDoTransform(x->t, in.data(), out.data(), N * N * N);
+    std::vector<uint16_t> o(N * N * N * 4); auto put = [&](size_t i, float f) { qfloat16 h(std::clamp(f, 0.f, 1.f)); memcpy(&o[i], &h, 2); };
+    for (size_t i = 0; i < out.size() / 3; i++) { for (int c = 0; c < 3; c++) put(i * 4 + c, out[i * 3 + c]); put(i * 4 + 3, 1); }
+    return o;
+}
+QImage render(const RawImage &im, const Develop &d, int maxSide) {
+    const int step = maxSide > 0 ? std::max(1, std::max(im.width, im.height) / maxSide) : 1, w = im.width / step, h = im.height / step;
+    QImage o(w, h, QImage::Format_RGBX64); if (o.isNull()) return o;
+    const auto p = Color::params(im.color, d); uchar *bits = o.bits(); const auto bpl = o.bytesPerLine();
+    std::vector<float> f(65536); for (int i = 0; i < 65536; i++) { qfloat16 q; uint16_t u = i; memcpy(&q, &u, 2); f[i] = q; }
+    parallelRows(h, [&](int a, int b) { for (int y = a; y < b; y++) { auto *q = reinterpret_cast<uint16_t *>(bits + bpl * y); const uint16_t *s = &im.px[size_t(y) * step * im.width * 4];
+        for (int x = 0; x < w; x++, s += step * 4, q += 4) { auto v = glsl::developPixel({f[s[0]], f[s[1]], f[s[2]]}, p); q[0] = uint16_t(v.x * 65535 + .5f); q[1] = uint16_t(v.y * 65535 + .5f); q[2] = uint16_t(v.z * 65535 + .5f); q[3] = 65535; } } });
+    return o;
+}
+static bool writeTiff(const QImage &im, const QByteArray &icc, const QString &path) {
+#ifdef Q_OS_WIN
+    TIFF *t = TIFFOpenW(reinterpret_cast<const wchar_t *>(path.utf16()), "w");
+#else
+    TIFF *t = TIFFOpen(QFile::encodeName(path).constData(), "w");
+#endif
+    if (!t) return false;
+    const int w = im.width(), h = im.height();
+    TIFFSetField(t, TIFFTAG_IMAGEWIDTH, w); TIFFSetField(t, TIFFTAG_IMAGELENGTH, h); TIFFSetField(t, TIFFTAG_SAMPLESPERPIXEL, 3); TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, 16);
+    TIFFSetField(t, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB); TIFFSetField(t, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG); TIFFSetField(t, TIFFTAG_COMPRESSION, COMPRESSION_LZW); TIFFSetField(t, TIFFTAG_PREDICTOR, 2);
+    TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, 64); TIFFSetField(t, TIFFTAG_ICCPROFILE, uint32_t(icc.size()), icc.constData());
+    std::vector<uint16_t> row(size_t(w) * 3); bool ok = true;
+    for (int y = 0; y < h && ok; y++) { auto *s = reinterpret_cast<const uint16_t *>(im.constScanLine(y)); for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) row[x * 3 + c] = s[x * 4 + c]; ok = TIFFWriteScanline(t, row.data(), y) == 1; }
+    ok = TIFFFlush(t) && ok; TIFFClose(t); return ok;
+}
+QString save(const RawImage &im, const Develop &d, const Options &o) {
+    QImage r = render(im, d); if (r.isNull()) return QStringLiteral("Za mało pamięci");
+    if (o.longSide > 0 && std::max(r.width(), r.height()) > o.longSide) r = r.scaled(o.longSide, o.longSide, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBX64);
+    const QByteArray icc = iccProfile(o.space); Xf x(icc, TYPE_RGBA_16, TYPE_RGBA_16); if (!x.t) return QStringLiteral("Błąd profilu kolorów");
+    uchar *b = r.bits(); const auto bpl = r.bytesPerLine(); const int w = r.width();
+    parallelRows(r.height(), [&](int p, int q) { for (int y = p; y < q; y++) { cmsDoTransform(x.t, b + bpl * y, b + bpl * y, w); auto *l = reinterpret_cast<uint16_t *>(b + bpl * y); for (int i = 0; i < w; i++) l[i * 4 + 3] = 65535; } });
+    // zapis do pliku tymczasowego i podmiana: przerwany eksport nie niszczy istniejącego pliku
+    const QString suf = QFileInfo(o.path).suffix().toLower(), tmp = o.path + QStringLiteral(".part"); bool ok;
+    if (suf == u"tif" || suf == u"tiff") ok = writeTiff(r, icc, tmp);
+    else { QImage j = r.convertToFormat(QImage::Format_RGB888); j.setColorSpace(QColorSpace::fromIccProfile(icc)); ok = j.save(tmp, "JPG", o.quality); }
+    if (ok) { QFile::remove(o.path); ok = QFile::rename(tmp, o.path); }
+    if (!ok) { QFile::remove(tmp); return QStringLiteral("Nie udało się zapisać pliku"); }
+    return {};
+}
+QByteArray monitorProfile([[maybe_unused]] void *win) {
+#ifdef Q_OS_WIN
+    MONITORINFOEXW mi{}; mi.cbSize = sizeof mi; if (!GetMonitorInfoW(MonitorFromWindow(HWND(win), MONITOR_DEFAULTTONEAREST), &mi)) return {};
+    HDC dc = CreateDCW(L"DISPLAY", mi.szDevice, nullptr, nullptr); if (!dc) return {};
+    wchar_t p[MAX_PATH]; DWORD n = MAX_PATH; QByteArray b;
+    if (GetICMProfileW(dc, &n, p)) { QFile f(QString::fromWCharArray(p)); if (f.open(QIODevice::ReadOnly)) b = f.readAll(); }
+    DeleteDC(dc); return b;
+#else
+    return {};
+#endif
+}
+}
