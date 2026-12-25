@@ -1,4 +1,4 @@
-// Potok: źródło → retusz (separacja częstotliwości) → wywołanie → warstwy → ekran
+// Potok: źródło → retusz (separacja częstotliwości) → dodge & burn → wywołanie → warstwy → ekran
 const BLENDS=['Normalny','Ciemniej','Mnożenie','Ściemnianie koloru','Liniowe ściemnianie','Jaśniej','Ekran','Rozjaśnianie koloru','Liniowe rozjaśnianie','Nakładka','Łagodne światło','Ostre światło','Światło liniowe','Różnica','Barwa','Nasycenie','Kolor','Jasność'];
 const VS=`#version 300 es
 in vec2 p;out vec2 uv;void main(){uv=p*.5+.5;gl_Position=vec4(p,0,1);}`;
@@ -65,11 +65,12 @@ class Engine{
     const f=S.fs,m=ph.masks;const bk=ph.id+'|'+f.r+'|'+f.sr;if(this.bk!==bk&&f.on){const q=(i,o,r)=>{this.run('blur',tmp,[i],{px:[r/w,0]});this.run('blur',o,[tmp.t],{px:[0,r/h]})};q(src,lo,f.r);q(lo.t,lo2,f.sr);this.bk=bk}
     this.run('ret',a,[src,lo.t,lo2.t,this.up(m._low),this.up(m._high)],{T:f.on?1:0,M:v.fs||0,px:[f.ox/w,f.oy/h],u:[f.tone/100,f.tex/100]});
     let i=a,o=b;const sw=()=>{[i,o]=[o,i]};
-    if(!v.fs){const d=S.dev;this.run('lay',o,[i.t],{T:1,u:[(d.temp-5200)/4000,d.tint/100,d.exp,d.con/100,d.hi/100,d.sha/100,d.wh/100,d.bk/100,d.vib/100,d.sat/100]});sw();
-      for(const y of S.layers){if(!y.on)continue;const k=y.type,T={curves:2,dodge:2,burn:2,levels:3,bw:4,sel:5,fill:6}[k];let u=[];const p=y.p;
+    const pass=y=>{if(!y.on)return;const k=y.type,T={curves:2,dodge:2,burn:2,levels:3,bw:4,sel:5,fill:6}[k];let u=[];const p=y.p;
         if(T===2){g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,this.lut);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,256,1,0,g.RGBA,g.UNSIGNED_BYTE,lutOf(p))}
         if(T===3)u=[p.b/255,p.g,p.w/255,p.ob/255,p.ow/255];if(T===4)u=p.map(n=>n/100);if(T===5)u=p.flat().map(n=>n/100);if(T===6)u=[1,3,5].map(n=>parseInt(p.c.slice(n,n+2),16)/255);
-        this.run('lay',o,[i.t,this.lut,0,m[y.id]?this.up(m[y.id]):this.one],{T,M:y.bl,op:y.op/100,u});sw()}}
+        this.run('lay',o,[i.t,this.lut,0,m[y.id]?this.up(m[y.id]):this.one],{T,M:y.bl,op:y.op/100,u});sw()};
+    if(!v.fs){if(S.db.on){pass(S.db.burn);pass(S.db.dodge)}const d=S.dev;this.run('lay',o,[i.t],{T:1,u:[(d.temp-5200)/4000,d.tint/100,d.exp,d.con/100,d.hi/100,d.sha/100,d.wh/100,d.bk/100,d.vib/100,d.sat/100]});sw();
+      for(const y of S.layers)pass(y)}
     const O={M:v.helper?1:0,T:v.mask?v.mview||1:0,u:[v.split||0]},tx=[i.t,src,0,v.mask?this.up(v.mask):0];this.run('out',null,tx,O);
     if(v.hist){this.run('out',this.hf,[i.t],{});const d=new Uint8Array(60000);g.readPixels(0,0,100,150,g.RGBA,g.UNSIGNED_BYTE,d);return d}}
 }
