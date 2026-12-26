@@ -91,7 +91,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $exe = (Get-ChildItem setup\*.exe).FullName; $to = "$env:TEMP\Lico próba"
           foreach ($i in 1, 2) { $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$to`"" -PassThru -Wait; if ($p.ExitCode) { echo "instalacja: $($p.ExitCode)"; exit 1 } }
-          $v = (Get-Item "$to\Lico.exe").VersionInfo; echo "$($v.ProductName) $($v.ProductVersion)"; if ($v.ProductVersion -ne $ver) { exit 1 }
+          $v = (Get-Item "$to\Lico.exe").VersionInfo; echo "$($v.ProductName) $($v.ProductVersion)"; if ($v.ProductVersion -ne $ver -or $v.FileDescription -ne 'Lico - obróbka portretów RAW') { echo "opis: $($v.FileDescription)"; exit 1 }
           $p = Start-Process "$to\Lico.exe" -ArgumentList '--export', 'win_inst.psd', 'test.dng' -PassThru -Wait; if ($p.ExitCode -or -not (Test-Path win_inst.psd)) { echo 'zainstalowany program nie działa'; exit 1 }
           if (-not (Test-Path 'HKCU:\Software\Classes\Applications\Lico.exe\SupportedTypes')) { echo 'brak wpisu Otwórz za pomocą'; exit 1 }
           $p = Start-Process "$to\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait; Start-Sleep 3
