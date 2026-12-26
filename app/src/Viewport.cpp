@@ -145,7 +145,7 @@ void Viewport::layout() {
     const QSize s = fullSize(); const double r = dpr(), W = width() * r, H = height() * r;
     if (s.isEmpty() || W < 1) { m_last = {}; m_fit = true; update(); return; }
     if (m_last.isEmpty()) m_fit = true; m_last = s;
-    if (m_fit) { const double m = 24 * r; m_zoom = std::max(0.01, std::min((W - 2 * m) / s.width(), (H - 2 * m - 20 * r) / s.height())); m_pos = {(W - s.width() * m_zoom) / 2, (H - s.height() * m_zoom) / 2 + 10 * r}; }
+    if (m_fit) { const double m = 12 * r; m_zoom = std::max(0.01, std::min((W - 2 * m) / s.width(), (H - 2 * m - 16 * r) / s.height())); m_pos = {(W - s.width() * m_zoom) / 2, (H - s.height() * m_zoom) / 2 + 8 * r}; }
     m_pos = {std::round(m_pos.x()), std::round(m_pos.y())}; ++m_rev; emit viewChanged(); update();
 }
 void Viewport::fit() { m_fit = true; layout(); }

@@ -6,7 +6,7 @@ Rectangle {
     property int grabbed: -1
     readonly property var pts: doc.revision >= 0 ? doc.curve(channel) : []
     readonly property var cols: ["#ececec", "#e8736a", "#74c282", "#7a9fe6"]
-    height: width; color: "#1a1a1a"; radius: 6; clip: true
+    height: Math.min(width, 210); color: "#1a1a1a"; radius: 6; clip: true
     onPtsChanged: cv.requestPaint(); onChannelChanged: { grabbed = -1; cv.requestPaint() }
     Connections { target: e.doc; function onHistogramChanged() { cv.requestPaint() } }
     Canvas {

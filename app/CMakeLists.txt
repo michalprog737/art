@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Lico VERSION 0.11 LANGUAGES C CXX)
+project(Lico VERSION 0.12 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -26,12 +26,12 @@ endif()
 qt_add_library(ui STATIC)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_policy(SET QTP0004 NEW)
-foreach(f Theme Btn Param Pick Stars Browser DevelopPanel ExportPopup Icon IconBtn Seg Histogram CurveEditor BrushBar EditPanel DbPanel RetouchPanel Check SyncPopup PresetPopup Slim HelpPopup Place Main)
+foreach(f Theme Btn Param Pick Stars Browser DevelopPanel ExportPopup Icon IconBtn Seg Histogram CurveEditor ToolBox Slide Grip EditPanel DbPanel RetouchPanel Check SyncPopup PresetPopup Slim HelpPopup Place Main)
   set_source_files_properties(qml/${f}.qml PROPERTIES QT_RESOURCE_ALIAS ${f}.qml)
 endforeach()
 qt_add_qml_module(ui URI Lico VERSION 1.0
   QML_FILES qml/Main.qml qml/Theme.qml qml/Btn.qml qml/Param.qml qml/Pick.qml qml/Stars.qml qml/Browser.qml qml/DevelopPanel.qml qml/ExportPopup.qml
-    qml/Icon.qml qml/IconBtn.qml qml/Seg.qml qml/Histogram.qml qml/CurveEditor.qml qml/BrushBar.qml qml/EditPanel.qml qml/DbPanel.qml qml/RetouchPanel.qml qml/Check.qml qml/SyncPopup.qml qml/PresetPopup.qml qml/Slim.qml qml/HelpPopup.qml qml/Place.qml
+    qml/Icon.qml qml/IconBtn.qml qml/Seg.qml qml/Histogram.qml qml/CurveEditor.qml qml/ToolBox.qml qml/Slide.qml qml/Grip.qml qml/EditPanel.qml qml/DbPanel.qml qml/RetouchPanel.qml qml/Check.qml qml/SyncPopup.qml qml/PresetPopup.qml qml/Slim.qml qml/HelpPopup.qml qml/Place.qml
   SOURCES src/Document.h src/Document.cpp src/Viewport.h src/Viewport.cpp src/Library.h src/Library.cpp src/Thumbs.h src/Thumbs.cpp src/Batch.h src/Batch.cpp)
 qt_add_shaders(ui shaders PREFIX "/" GLSL "440,430,410,330" HLSL 50 MSL 12 FILES shaders/view.vert shaders/view.frag)
 qt_add_resources(ui fonts PREFIX "/" FILES fonts/Geist-Regular.ttf fonts/Geist-Medium.ttf fonts/Geist-SemiBold.ttf)

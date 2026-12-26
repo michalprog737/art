@@ -15,7 +15,9 @@ int LayerModel::rowCount(const QModelIndex &p) const { return p.isValid() ? 0 : 
 QVariant LayerModel::data(const QModelIndex &i, int role) const {
     const int k = i.isValid() ? d->fromRow(i.row()) : -1; if (k < 0) return {}; const Layer &l = d->m_ed.layers[k];
     switch (role) { case Id: return l.id; case Name: return l.name; case Type: return int(l.type); case On: return l.on; case Opacity: return l.op;
-    case MaskThumb: { if (!l.mask) return QString(); if (m_thumbs.size() > 200) m_thumbs.clear(); QString &u = m_thumbs[l.mask->uid]; if (u.isEmpty()) { QByteArray b; QBuffer f(&b); f.open(QIODevice::WriteOnly); l.mask->thumb(64).save(&f, "PNG"); u = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(b.toBase64()); } return u; } }
+    case MaskThumb: { // brak maski = biała, więc miniatura jest zawsze
+        if (m_thumbs.size() > 200) m_thumbs.clear(); const QSize z = l.mask ? QSize() : (l.type == Layer::Image && l.pic && l.linked() ? QSize(l.pic->w, l.pic->h) : d->m_img ? d->m_img->full : QSize(3, 2)).scaled(64, 64, Qt::KeepAspectRatio).expandedTo({4, 4});
+        QString &u = m_thumbs[l.mask ? l.mask->uid : QStringLiteral("biała %1 %2").arg(z.width()).arg(z.height())]; if (u.isEmpty()) { QByteArray b; QBuffer f(&b); f.open(QIODevice::WriteOnly); QImage w(z, QImage::Format_Grayscale8); w.fill(255); (l.mask ? l.mask->thumb(64) : w).save(&f, "PNG"); u = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(b.toBase64()); } return u; } }
     if (role == Clipped) return Layer::clipped(d->m_ed.layers, k);
     if (role == PicThumb) { if (!l.pic) return QString(); QString &u = m_thumbs[l.pic->uid]; if (u.isEmpty()) { QByteArray b; QBuffer f(&b); f.open(QIODevice::WriteOnly); l.pic->thumb(56).save(&f, "PNG"); u = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(b.toBase64()); } return u; }
     return {};

@@ -89,31 +89,31 @@ ApplicationWindow {
 
     RowLayout {
         id: head
-        anchors { left: parent.left; right: parent.right; leftMargin: 14; rightMargin: 14 } height: 52; spacing: 4
-        Text { text: "Lico"; color: Theme.ink; font.pixelSize: 19; font.weight: Font.DemiBold; Layout.rightMargin: 10 }
+        anchors { left: parent.left; right: parent.right; leftMargin: 12; rightMargin: 8 } height: 36; spacing: 2
+        Text { text: "Lico"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.rightMargin: 4 }
         Btn { text: "Otwórz"; onClicked: openDlg.open() }
         IconBtn { objectName: "helpBtn"; glyph: "help"; hint: "Skróty klawiszowe (F1)"; onClicked: helpPop.open() }
         Item { id: gap; Layout.fillWidth: true }
-        readonly property bool tight: win.width < 1300 // wąskie okno: ikony zamiast napisów
+        readonly property bool tight: win.width < 1160 // wąskie okno: ikony zamiast napisów
         Btn { text: "Cofnij"; visible: win.developing && !head.tight; enabled: doc.canUndo; onClicked: doc.undo() }
         Btn { text: "Ponów"; visible: win.developing && !head.tight; enabled: doc.canRedo; onClicked: doc.redo() }
         IconBtn { visible: win.developing && head.tight; glyph: "undo"; hint: "Cofnij (Ctrl+Z)"; enabled: doc.canUndo; onClicked: doc.undo() }
         IconBtn { visible: win.developing && head.tight; glyph: "redo"; hint: "Ponów (Ctrl+Y)"; enabled: doc.canRedo; onClicked: doc.redo() }
-        Btn { objectName: "browsePresets"; text: "Presety"; visible: !win.developing && lib.count > 0; enabled: lib.selected > 0; onClicked: { presetPop.single = false; presetPop.open() } }
-        Btn { objectName: "syncBtn"; text: "Synchronizuj"; visible: lib.count > 1; enabled: lib.currentRow >= 0 && (!win.developing || doc.ready); onClicked: win.askSync() }
-        Btn { objectName: "exportBtn"; text: "Eksportuj"; visible: win.developing || lib.count > 0; primary: true; enabled: win.developing ? doc.ready : lib.selected > 0; onClicked: win.askExport() }
+        Btn { objectName: "browsePresets"; implicitHeight: 26; text: "Presety"; visible: !win.developing && lib.count > 0; enabled: lib.selected > 0; onClicked: { presetPop.single = false; presetPop.open() } }
+        Btn { objectName: "syncBtn"; implicitHeight: 26; text: "Synchronizuj"; visible: lib.count > 1; enabled: lib.currentRow >= 0 && (!win.developing || doc.ready); onClicked: win.askSync() }
+        Btn { objectName: "exportBtn"; implicitHeight: 26; text: "Eksportuj"; visible: win.developing || lib.count > 0; primary: true; enabled: win.developing ? doc.ready : lib.selected > 0; onClicked: win.askExport() }
     }
     Row {
-        objectName: "tabs"; x: Math.round(Math.min((win.width - width) / 2, head.x + gap.x + gap.width - width - 8)); height: 52 // na środku, a w wąskim oknie obok przycisków
+        objectName: "tabs"; x: Math.round(Math.min((win.width - width) / 2, head.x + gap.x + gap.width - width - 8)); height: head.height // na środku, a w wąskim oknie obok przycisków
         Repeater {
             model: win.tabs
             AbstractButton {
                 id: tab
                 required property var modelData
                 readonly property bool on: win.mode === modelData[0]
-                objectName: "tab_" + modelData[0]; text: modelData[1]; width: tl.width + (win.width < 1200 ? 22 : 36); height: 52; focusPolicy: Qt.TabFocus
+                objectName: "tab_" + modelData[0]; text: modelData[1]; width: tl.width + (win.width < 1100 ? 18 : 24); height: head.height; focusPolicy: Qt.TabFocus
                 onClicked: win.go(modelData[0])
-                contentItem: Item { Text { id: tl; anchors.centerIn: parent; text: tab.text; font.pixelSize: 15; color: tab.on || tab.hovered ? Theme.ink : Theme.dim } }
+                contentItem: Item { Text { id: tl; anchors.centerIn: parent; text: tab.text; font.pixelSize: 13; color: tab.on || tab.hovered ? Theme.ink : Theme.dim } }
                 Rectangle { visible: tab.on || tab.visualFocus; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } width: tl.width; height: 2; color: Theme.accent }
             }
         }
@@ -121,7 +121,7 @@ ApplicationWindow {
     Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
         visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
-        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : tools.pic && tools.painting ? tools.picTool : -1; HoverHandler { id: vh; onPointChanged: if (hovered) view.cursor = point.position }
+        Viewport { id: view; objectName: "view"; anchors.fill: parent; document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : tools.pic && tools.painting ? tools.picTool : -1; HoverHandler { id: vh; onPointChanged: if (hovered) view.cursor = point.position }
             Keys.onPressed: e => { const d = placer.visible ? ({ [Qt.Key_Left]: [-1, 0], [Qt.Key_Right]: [1, 0], [Qt.Key_Up]: [0, -1], [Qt.Key_Down]: [0, 1] })[e.key] : null; if (!d) return; const k = e.modifiers & Qt.ShiftModifier ? 10 : 1; placer.nudge(d[0] * k, d[1] * k); e.accepted = true } }
         Rectangle { // obrys pędzla
             objectName: "brushRing"
@@ -138,12 +138,11 @@ ApplicationWindow {
             Rectangle { anchors.centerIn: parent; width: 9; height: 1; color: Theme.accent } Rectangle { anchors.centerIn: parent; width: 1; height: 9; color: Theme.accent }
         }
         Place { id: placer; objectName: "placer"; anchors.fill: view; doc: doc; view: view; visible: win.mode === "edit" && tools.pic && tools.placing && !tools.painting && doc.ready }
-        BrushBar { id: tools; pic: win.mode === "edit" && doc.layerType === 5; ink: doc.paintColor; onInkClicked: { inkDlg.selectedColor = doc.paintColor; inkDlg.open() } objectName: "tools"; view: view; visible: win.painting && doc.ready && !win.clean; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; rtTool: win.mode === "retouch" ? rtPanel.tool : -1; onRtPicked: t => rtPanel.tool = t; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 14; rightMargin: 14 } }
-        Text { x: 14; y: 12; width: parent.width - 220; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 13; style: Text.Outline; styleColor: "#80000000" }
+        Text { x: 12; y: 7; width: parent.width - 200; elide: Text.ElideRight; text: doc.name + (doc.info ? "   " + doc.info : ""); color: "#d2d2d2"; font.pixelSize: 12; style: Text.Outline; styleColor: "#80000000" }
         Row {
-            visible: doc.ready; anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 4 }
-            Btn { text: "Dopasuj"; onClicked: view.fit() } Btn { text: "100%"; onClicked: view.zoomTo(1) }
-            Text { width: 48; height: 34; text: Math.round(view.zoom * 100) + "%"; color: "#d2d2d2"; font.pixelSize: 13; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter }
+            visible: doc.ready; anchors { right: parent.right; rightMargin: 8; top: parent.top; topMargin: 2 }
+            Btn { height: 24; text: "Dopasuj"; onClicked: view.fit() } Btn { height: 24; text: "100%"; onClicked: view.zoomTo(1) }
+            Text { width: 42; height: 24; text: Math.round(view.zoom * 100) + "%"; color: "#d2d2d2"; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter }
         }
         Text { anchors.centerIn: parent; visible: !doc.name; text: "Wybierz zdjęcie w karcie Przeglądaj"; color: Theme.dim; font.pixelSize: 18 }
         Rectangle { // postęp
@@ -173,19 +172,29 @@ ApplicationWindow {
             MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; onClicked: m => { lib.pick(sd.index, m.modifiers); if (!(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) win.load(sd.index) } }
         }
     }
-    Item { id: side; visible: win.developing && !win.clean; width: 328; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right }
-        DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc; onPresets: { presetPop.single = true; presetPop.open() } }
-        RetouchPanel { id: rtPanel; objectName: "rtPanel"; visible: win.mode === "retouch"; height: parent.height; document: doc; view: view }
-        DbPanel { id: dbPanel; objectName: "dbPanel"; visible: win.mode === "db"; height: parent.height; document: doc; view: view }
-        EditPanel { visible: win.mode === "edit"; height: parent.height; document: doc; view: view; onLayerAdded: t => { if (t === 4) { tools.painting = true; view.brushHide = false } } onAskPicture: picDlg.open(); onBlankAdded: { tools.placing = false; tools.painting = true; tools.picTool = 20 } } }
-    DropArea { anchors { fill: parent; topMargin: 52 } onDropped: d => { if (!d.hasUrls) return; const g = d.urls.filter(u => doc.isPicture(u)); if (win.developing && doc.ready && g.length) g.forEach(u => doc.insertPicture(u)); else win.openAny(d.urls[0]) } }
+    Rectangle { id: side; objectName: "side"; visible: win.developing && !win.clean; width: 320; color: Theme.panel; anchors { top: head.bottom; bottom: parent.bottom; right: parent.right }
+        property real histHeight: Math.max(28, Math.min(260, Number(batch.setting("histogramHeight", 56)) || 56))
+        Histogram { objectName: "histogram"; x: 12; y: 8; height: Math.min(side.histHeight, side.height * 0.4); doc: doc }
+        Grip { id: histGrip; objectName: "histGrip"; y: 10 + Math.min(side.histHeight, side.height * 0.4); width: parent.width; above: true; size: side.histHeight; onResized: h => side.histHeight = Math.max(28, Math.min(260, h)); onFinished: batch.setSetting("histogramHeight", Math.round(side.histHeight)); onRestored: side.histHeight = 56 }
+        ToolBox { id: tools; objectName: "tools"; visible: win.painting; width: parent.width; anchors.top: histGrip.bottom; view: view; doc: doc; mode: win.mode; dbTool: win.mode === "db" ? dbPanel.tool : -1; onDbPicked: t => dbPanel.tool = t; rtTool: win.mode === "retouch" ? rtPanel.tool : -1; onRtPicked: t => rtPanel.tool = t; onInkClicked: { inkDlg.selectedColor = doc.paintColor; inkDlg.open() } }
+        Item { width: parent.width; anchors { top: tools.visible ? tools.bottom : histGrip.bottom; bottom: parent.bottom }
+            Rectangle { visible: tools.visible; z: 1; width: parent.width; height: 1; color: "#363636" }
+            DevelopPanel { visible: win.mode === "develop"; height: parent.height; document: doc; onPresets: { presetPop.single = true; presetPop.open() } }
+            RetouchPanel { id: rtPanel; objectName: "rtPanel"; visible: win.mode === "retouch"; y: 6; height: parent.height - 6; document: doc; view: view }
+            DbPanel { id: dbPanel; objectName: "dbPanel"; visible: win.mode === "db"; y: 6; height: parent.height - 6; document: doc; view: view }
+            EditPanel { id: editPanel; visible: win.mode === "edit"; y: 1; height: parent.height - 1; document: doc; view: view; onMask: tools.painting && !(tools.pic && tools.picTool >= 20); onPicture: tools.pic && (tools.painting ? tools.picTool >= 20 : tools.placing)
+                layersHeight: Number(batch.setting("layersHeight", 0)) || 0; onKept: batch.setSetting("layersHeight", Math.round(layersHeight))
+                onMaskActivated: { tools.painting = true; tools.picTool = -1 } onPictureActivated: { tools.painting = false; tools.placing = true }
+                onLayerAdded: t => { tools.placing = false; tools.mask(t !== 4) } // nowa maska od razu pod pędzlem: białą się zasłania, czarną odsłania
+                onAskPicture: picDlg.open(); onBlankAdded: { tools.placing = false; tools.painting = true; tools.picTool = 20 } } } }
+    DropArea { anchors { fill: parent; topMargin: 36 } onDropped: d => { if (!d.hasUrls) return; const g = d.urls.filter(u => doc.isPicture(u)); if (win.developing && doc.ready && g.length) g.forEach(u => doc.insertPicture(u)); else win.openAny(d.urls[0]) } }
     FileDialog { id: picDlg; title: "Wstaw grafikę"; fileMode: FileDialog.OpenFiles; nameFilters: doc.pictureFilters(); onAccepted: selectedFiles.forEach(u => doc.insertPicture(u)) }
     ColorDialog { id: inkDlg; title: "Kolor pędzla"; onAccepted: doc.paintColor = selectedColor }
     FileDialog { id: openDlg; title: "Otwórz zdjęcie"; nameFilters: ["Zdjęcia RAW (*.arw *.sr2 *.srf *.dng *.cr2 *.cr3 *.nef *.raf *.orf *.rw2)", "Wszystkie pliki (*)"]; onAccepted: win.openAny(selectedFile) }
     ExportPopup { id: exportPop; document: doc; batch: batch; photos: lib }
     HelpPopup { id: helpPop }
     SyncPopup { id: syncPop; batch: batch; photos: lib }
-    PresetPopup { id: presetPop; batch: batch; photos: lib; ready: doc.ready; x: win.width - width - 8; y: single ? 190 : 56 }
+    PresetPopup { id: presetPop; batch: batch; photos: lib; ready: doc.ready; x: win.width - width - 8; y: single ? 150 : 40 }
     Popup { id: quitPop; objectName: "quit"; anchors.centerIn: Overlay.overlay; modal: true; focus: true; padding: 24; width: 400; background: Rectangle { color: "#292929"; radius: 16 } Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: Column { spacing: 14
             Text { text: "Trwa eksport"; color: Theme.ink; font.pixelSize: 20; font.weight: Font.DemiBold }
@@ -201,7 +210,7 @@ ApplicationWindow {
         id: toast
         property string undo
         function show(t, u) { tt.text = t; undo = u || ""; opacity = 1; tm.interval = undo || t.length > 70 ? 9000 : 3500; tm.restart() }
-        opacity: 0; visible: opacity > 0; z: 6; y: 64; anchors.horizontalCenter: parent.horizontalCenter; radius: 10; color: Theme.ink; width: Math.min(tt.implicitWidth + 32 + (undo ? 76 : 0), win.width - 40); height: 38
+        opacity: 0; visible: opacity > 0; z: 6; y: 44; anchors.horizontalCenter: parent.horizontalCenter; radius: 10; color: Theme.ink; width: Math.min(tt.implicitWidth + 32 + (undo ? 76 : 0), win.width - 40); height: 38
         Text { objectName: "toastUndo"; visible: toast.undo; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } text: "Cofnij"; color: "#161616"; font.pixelSize: 14; font.weight: Font.DemiBold; font.underline: uh.hovered; Accessible.role: Accessible.Button; Accessible.name: text; HoverHandler { id: uh; cursorShape: Qt.PointingHandCursor }
             TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { const u = toast.undo; toast.undo = ""; toast.opacity = 0; if (u === "sync") batch.undoSync(); else batch.restorePreset() } } }
         Text { id: tt; objectName: "toastText"; x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 32 - (toast.undo ? 76 : 0); elide: Text.ElideMiddle; color: "#161616"; font.pixelSize: 14 }

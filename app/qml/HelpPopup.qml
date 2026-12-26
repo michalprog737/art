@@ -5,11 +5,11 @@ Popup {
     objectName: "help"
     readonly property var sections: [
         ["Wszędzie", [["G", "Przeglądaj"], ["PgUp, PgDn", "Poprzednie, następne zdjęcie"], ["0–5", "Ocena zaznaczonych"], ["Ctrl+O", "Otwórz zdjęcie"], ["Ctrl+Shift+S", "Synchronizuj ustawienia"], ["Ctrl+E", "Eksportuj"], ["F11", "Pełny ekran"], ["F1", "Ten spis"]]],
-        ["Zdjęcie", [["Ctrl+Z, Ctrl+Y", "Cofnij, ponów"], ["F", "Dopasuj do okna"], ["Z", "Powiększenie 100%"], ["Spacja + ruch", "Przesuń zdjęcie"], ["Ctrl+Tab", "Ukryj panele"], ["Ctrl / Shift + klik", "Zaznacz na pasku"]]],
+        ["Zdjęcie", [["Ctrl+Z, Ctrl+Y", "Cofnij, ponów"], ["F", "Dopasuj do okna"], ["Z", "Powiększenie 100%"], ["Spacja + ruch", "Przesuń zdjęcie"], ["Shift + suwak", "Dokładna regulacja"], ["Ctrl+Tab", "Ukryj panele"], ["Ctrl / Shift + klik", "Zaznacz na pasku"]]],
         ["Pędzel", [["B, H", "Pędzel, przesuwanie"], ["[ i ]", "Rozmiar"], ["1–9, 0", "Krycie 10–90%, 100%"], ["\\", "Pokaż maskę"]]],
         ["Retuszuj", [["J, S, T, R, E", "Korekta, klon, ton, faktura, gumka"], ["Alt + klik", "Wskaż źródło"], ["V", "Całość, ton, faktura"]]],
         ["Dodge & burn", [["M", "Makro lub mikro"], ["X", "Rozjaśniaj lub przyciemniaj"], ["E", "Gumka"], ["V", "Podgląd pomocniczy"]]],
-        ["Edycja", [["X", "Odsłaniaj lub zasłaniaj"], ["Ctrl+I", "Odwróć maskę"], ["Ctrl+J", "Powiel warstwę"], ["Delete", "Usuń warstwę"]]],
+        ["Edycja", [["X", "Odsłaniaj lub zasłaniaj"], ["Ctrl+I", "Odwróć maskę"], ["Alt + klik maski", "Pokaż samą maskę"], ["Ctrl+J", "Powiel warstwę"], ["Delete", "Usuń warstwę"]]],
         ["Grafika", [["Ctrl+V", "Wklej ze schowka"], ["V", "Ustaw: przesuń, skaluj, obróć"], ["Strzałki", "Przesuń o 1 px, z Shift o 10 px"], ["Alt + klik", "Pobierz kolor pędzla"]]]]
     anchors.centerIn: Overlay.overlay; modal: true; focus: true; padding: 24; width: 860
     background: Rectangle { color: "#292929"; radius: 16 }

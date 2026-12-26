@@ -5,16 +5,15 @@ Rectangle {
     id: panel
     required property Document document
     signal presets()
-    width: 328; color: Theme.panel
-    Histogram { x: 16; y: 14; doc: panel.document }
+    width: 320; color: Theme.panel
     Flickable {
-        anchors { fill: parent; topMargin: 96 } contentHeight: col.height + 20; clip: true; boundsBehavior: Flickable.StopAtBounds
+        anchors.fill: parent; contentHeight: col.height + 20; clip: true; boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         Column {
             id: col
-            x: 16; width: 296
-            component Head: Text { color: Theme.dim; font.pixelSize: 14; font.weight: Font.Medium; topPadding: 14; bottomPadding: 6 }
-            RowLayout { width: parent.width; Text { text: "Wywołanie"; color: Theme.ink; font.pixelSize: 15; font.weight: Font.DemiBold; Layout.fillWidth: true } Btn { objectName: "presetsBtn"; text: "Presety"; onClicked: panel.presets() } Btn { text: "Zeruj"; enabled: panel.document.ready; onClicked: panel.document.reset() } }
+            x: 12; width: 296
+            component Head: Text { color: Theme.dim; font.pixelSize: 12; font.weight: Font.Medium; topPadding: 8; bottomPadding: 3 }
+            RowLayout { width: parent.width; Text { text: "Wywołanie"; color: Theme.ink; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.fillWidth: true } Btn { objectName: "presetsBtn"; text: "Presety"; onClicked: panel.presets() } Btn { text: "Zeruj"; enabled: panel.document.ready; onClicked: panel.document.reset() } }
             Head { text: "Balans bieli"; topPadding: 4 }
             Param { width: parent.width; doc: panel.document; key: "temp"; label: "Temperatura"; from: 2000; to: 12000; step: 10 }
             Param { width: parent.width; doc: panel.document; key: "tint"; label: "Tinta"; from: -150; to: 150 }

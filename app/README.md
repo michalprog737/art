@@ -17,6 +17,8 @@ Program do obróbki portretów RAW (Sony a6300, a7R II). Gotowe: odczyt RAW, pod
 
 **Budowa:** `cmake -G Ninja -S app -B build && ninja -C build` (Qt 6.8+, LibRaw, lcms2, libtiff). Testy: `python app/tests/make_dng.py t.dng`, a potem `LICO_TEST_RAW=$PWD/t.dng ctest --test-dir build`.
 
+**Okno:** na dole jest tylko pasek zdjęć. Po prawej: histogram, narzędzia z maską i pędzlem (`qml/ToolBox.qml`, wspólne dla retuszu, dodge & burn i edycji), ustawienia, warstwy. Uchwyty (`qml/Grip.qml`) pod histogramem i nad warstwami zmieniają wysokość części, dwuklik ją przywraca. Suwaki (`qml/Slide.qml`): Shift = 10 razy dokładniej, dwuklik = wartość początkowa.
+
 **Skróty (F1 pokazuje je w programie):** G przeglądaj, Enter lub dwuklik otwórz, PgUp / PgDn poprzednie / następne, 0–5 ocena zaznaczonych, Ctrl+A zaznacz wszystko, Ctrl+O otwórz plik, Ctrl+E eksport, Ctrl+Shift+S synchronizacja, Ctrl lub Shift + klik na pasku zaznacza zdjęcia, Ctrl+Z / Ctrl+Y, F dopasuj, Z = 100%, Ctrl+Tab ukryj panele, F11 pełny ekran.
 
 **Edycja:** B pędzel, H przesuwanie (albo przytrzymana spacja), X odsłaniaj / zasłaniaj, [ i ] rozmiar, 1–0 krycie pędzla, \ pokaż maskę, Ctrl+I odwróć maskę, Ctrl+J powiel warstwę, Delete usuń warstwę.
