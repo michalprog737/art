@@ -154,14 +154,14 @@ void Viewport::wheelEvent(QWheelEvent *e) { zoomTo(m_zoom * std::exp(e->angleDel
 QPointF Viewport::toUv(QPointF p) const { const QRectF r = imageRect(); const QPointF q = p * dpr() - r.topLeft(); return {q.x() / r.width(), q.y() / r.height()}; }
 void Viewport::mousePressEvent(QMouseEvent *e) {
     forceActiveFocus(Qt::MouseFocusReason); m_drag = false;
-    if (!panning() && e->button() == Qt::LeftButton) { if (m_doc && e->modifiers() & Qt::AltModifier && (m_target == 10 || m_target == 11 || m_target == 13)) { m_doc->pickSource(toUv(e->position())); return; } if (m_doc && e->modifiers() & Qt::AltModifier && m_target == 20) { m_doc->pickColor(toUv(e->position())); return; } if (m_doc) { int t = m_target; bool hide = m_hide; if (m_penDown && m_eraser) { if (t >= 20) t = 21; else if (t >= 10) t = 14; else if (t >= 0) t = t / 3 * 3 + 2; else hide = true; } m_doc->beginStroke(toUv(e->position()), {m_size / 2, m_hard, m_op, m_flow, hide, m_pf, m_ps}, m_penDown ? m_pressure : 1, t); } return; }
+    if (!panning() && e->button() == Qt::LeftButton) { if (m_doc && e->modifiers() & Qt::AltModifier && (m_target == 10 || m_target == 11 || m_target == 13)) { m_doc->pickSource(toUv(e->position())); return; } if (m_doc && e->modifiers() & Qt::AltModifier && m_target == 20) { m_doc->pickColor(toUv(e->position())); return; } if (m_doc) { int t = m_target; bool hide = m_hide; if (m_penDown && m_eraser) { if (t >= 20) t = 21; else if (t >= 10) t = 14; else if (t >= 0) t = t / 3 * 3 + 2; else hide = true; } m_doc->beginStroke(toUv(e->position()), {m_size / 2, m_hard, m_op, m_flow, hide, m_pf, m_ps}, m_penDown ? m_pressure : 1, t); } follow(e->position()); return; }
     m_drag = true; m_grab = m_pos - e->position() * dpr(); setCursor(Qt::ClosedHandCursor); }
-void Viewport::mouseReleaseEvent(QMouseEvent *) { m_drag = false; if (m_doc) m_doc->endStroke(); emit toolChanged(); }
-void Viewport::mouseUngrabEvent() { m_drag = false; if (m_doc) m_doc->endStroke(); }
+void Viewport::mouseReleaseEvent(QMouseEvent *e) { m_drag = false; if (m_doc) m_doc->endStroke(); follow(e->position()); emit toolChanged(); }
+void Viewport::mouseUngrabEvent() { m_drag = false; if (m_doc) m_doc->endStroke(); emit cursorChanged(); }
 void Viewport::keyPressEvent(QKeyEvent *e) { if (e->key() == Qt::Key_Space) { if (!e->isAutoRepeat() && !(m_doc && m_doc->stroking())) { m_space = true; emit toolChanged(); } } else e->ignore(); }
 void Viewport::keyReleaseEvent(QKeyEvent *e) { if (e->key() == Qt::Key_Space) { if (!e->isAutoRepeat()) { m_space = false; emit toolChanged(); } } else e->ignore(); }
 void Viewport::focusOutEvent(QFocusEvent *) { if (m_space) { m_space = false; emit toolChanged(); } }
-void Viewport::mouseMoveEvent(QMouseEvent *e) { if (m_doc && m_doc->stroking()) { m_doc->strokeTo(toUv(e->position()), m_penDown ? m_pressure : 1); return; } if (!m_drag) return; m_fit = false; m_pos = m_grab + e->position() * dpr(); layout(); }
+void Viewport::mouseMoveEvent(QMouseEvent *e) { follow(e->position()); if (m_doc && m_doc->stroking()) { m_doc->strokeTo(toUv(e->position()), m_penDown ? m_pressure : 1); return; } if (!m_drag) return; m_fit = false; m_pos = m_grab + e->position() * dpr(); layout(); }
 void Viewport::mouseDoubleClickEvent(QMouseEvent *e) { if (!panning()) { mousePressEvent(e); return; } m_fit ? zoomTo(1, e->position()) : fit(); }
 void Viewport::geometryChange(const QRectF &n, const QRectF &o) { QQuickRhiItem::geometryChange(n, o); layout(); }
 void Viewport::refreshLut() {
@@ -175,7 +175,7 @@ bool Viewport::eventFilter(QObject *o, QEvent *e) {
         auto *t = static_cast<QTabletEvent *>(e); m_pressure = std::clamp(t->pressure(), 0., 1.);
         if (e->type() == QEvent::TabletPress) { m_penDown = true; m_eraser = t->pointerType() == QPointingDevice::PointerType::Eraser; if (!m_penSeen) { m_penSeen = true; emit toolChanged(); } }
         if (e->type() == QEvent::TabletRelease) m_penDown = false;
-        if (e->type() == QEvent::TabletMove && m_penDown && m_doc && m_doc->stroking()) { m_doc->strokeTo(toUv(mapFromScene(t->position())), m_pressure); e->accept(); return true; }
+        if (e->type() == QEvent::TabletMove && m_penDown && m_doc && m_doc->stroking()) { const QPointF p = mapFromScene(t->position()); follow(p); m_doc->strokeTo(toUv(p), m_pressure); e->accept(); return true; }
         e->ignore();
     }
     return QQuickRhiItem::eventFilter(o, e);

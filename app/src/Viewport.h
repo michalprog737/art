@@ -22,6 +22,8 @@ class Viewport : public QQuickRhiItem {
     Q_PROPERTY(int maskView MEMBER m_maskView NOTIFY toolChanged) // 0 ukryta, 1 nakładka, 2 sama maska
     Q_PROPERTY(bool space READ space NOTIFY toolChanged) // spacja chwilowo przesuwa zdjęcie
     Q_PROPERTY(bool panning READ panning NOTIFY toolChanged)
+    Q_PROPERTY(QPointF cursor MEMBER m_cursor NOTIFY cursorChanged) // środek obrysu pędzla; w trakcie pociągnięcia Qt nie wysyła zdarzeń najechania
+    Q_PROPERTY(bool stroking READ stroking NOTIFY cursorChanged)
     Q_PROPERTY(int revision READ revision NOTIFY viewChanged)
     Q_PROPERTY(bool fitted READ fitted NOTIFY viewChanged)
 public:
@@ -32,6 +34,7 @@ public:
     bool fitted() const { return m_fit; }
     bool pen() const { return m_penSeen; }
     bool space() const { return m_space; }
+    bool stroking() const { return m_doc && m_doc->stroking(); }
     bool panning() const { return !m_brush || m_space; }
     QRectF imageRect() const; // w pikselach urządzenia
     Q_INVOKABLE QSize fullSize() const;
@@ -40,7 +43,7 @@ public:
     Q_INVOKABLE void fit();
     Q_INVOKABLE void zoomTo(double z, QPointF at = QPointF(-1, -1));
 signals:
-    void documentChanged(); void viewChanged(); void toolChanged();
+    void documentChanged(); void viewChanged(); void toolChanged(); void cursorChanged();
 protected:
     QQuickRhiItemRenderer *createRenderer() override;
     void wheelEvent(QWheelEvent *e) override;
@@ -56,10 +59,10 @@ protected:
     void itemChange(ItemChange c, const ItemChangeData &d) override;
     bool eventFilter(QObject *o, QEvent *e) override; // pióro: nacisk i gumka
 private:
-    QPointF toUv(QPointF p) const;
+    QPointF toUv(QPointF p) const; void follow(QPointF p) { m_cursor = p; emit cursorChanged(); }
     void layout(); void refreshLut(); double dpr() const;
     friend class ViewRenderer;
-    QPointer<Document> m_doc; double m_zoom = 1; bool m_fit = true; QPointF m_pos, m_grab; QSize m_last;
+    QPointer<Document> m_doc; double m_zoom = 1; bool m_fit = true; QPointF m_pos, m_grab, m_cursor; QSize m_last;
     QByteArray m_icc; Output::Display m_disp; int m_lutRev = 0, m_rev = 0; QMetaObject::Connection m_sc;
     bool m_brush = false, m_hide = false, m_space = false, m_drag = false; double m_size = 400, m_hard = .2, m_op = 1, m_flow = .3; int m_maskView = 0, m_target = -1, m_helper = 0, m_fsView = 0; bool m_penSeen = false, m_penDown = false, m_eraser = false, m_pf = true, m_ps = false; double m_pressure = 1; QPointer<QQuickWindow> m_win;
 };

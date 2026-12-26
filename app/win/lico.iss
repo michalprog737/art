@@ -4,6 +4,12 @@ AppId={{7B0B9C1E-52C4-4C36-9D0B-6E0F6D7C1A52}
 AppName=Lico
 AppVersion={#LicoVer}
 AppPublisher=Lico
+; pełny opis pliku instalatora; bez niego Windows pokazuje pustą wersję, a antywirusy są bardziej podejrzliwe
+VersionInfoVersion={#LicoVer}
+VersionInfoCompany=Lico
+VersionInfoProductName=Lico
+VersionInfoDescription=Instalator programu Lico
+VersionInfoOriginalFileName=Lico-{#LicoVer}-instalator.exe
 DefaultDirName={autopf}\Lico
 DefaultGroupName=Lico
 DisableProgramGroupPage=yes

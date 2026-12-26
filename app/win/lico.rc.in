@@ -10,7 +10,10 @@ BEGIN
   BEGIN
     BLOCK "041504B0"
     BEGIN
-      VALUE "FileDescription", "Lico"
+      VALUE "CompanyName", "Lico"
+      VALUE "FileDescription", "Lico - obróbka portretów RAW"
+      VALUE "InternalName", "Lico"
+      VALUE "LegalCopyright", "Lico"
       VALUE "ProductName", "Lico"
       VALUE "FileVersion", "@PROJECT_VERSION@"
       VALUE "ProductVersion", "@PROJECT_VERSION@"

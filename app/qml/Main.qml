@@ -121,19 +121,20 @@ ApplicationWindow {
     Browser { id: browser; anchors { top: head.bottom; bottom: parent.bottom; left: parent.left; right: parent.right } visible: win.mode === "browse"; photos: lib; onOpenPhoto: r => win.openRow(r) }
     Item {
         visible: win.developing; anchors { top: head.bottom; bottom: strip.visible ? strip.top : parent.bottom; left: parent.left; right: side.visible ? side.left : parent.right }
-        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : tools.pic && tools.painting ? tools.picTool : -1; HoverHandler { id: vh }
+        Viewport { id: view; objectName: "view"; anchors { fill: parent; bottomMargin: tools.visible ? tools.height : 0 } document: doc; brush: win.painting && tools.painting; target: win.mode === "db" ? dbPanel.level * 3 + dbPanel.tool : win.mode === "retouch" ? 10 + rtPanel.tool : tools.pic && tools.painting ? tools.picTool : -1; HoverHandler { id: vh; onPointChanged: if (hovered) view.cursor = point.position }
             Keys.onPressed: e => { const d = placer.visible ? ({ [Qt.Key_Left]: [-1, 0], [Qt.Key_Right]: [1, 0], [Qt.Key_Up]: [0, -1], [Qt.Key_Down]: [0, 1] })[e.key] : null; if (!d) return; const k = e.modifiers & Qt.ShiftModifier ? 10 : 1; placer.nudge(d[0] * k, d[1] * k); e.accepted = true } }
         Rectangle { // obrys pędzla
+            objectName: "brushRing"
             readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
-            visible: view.brush && !view.panning && vh.hovered && doc.ready; parent: view; x: vh.point.position.x - d / 2; y: vh.point.position.y - d / 2; width: d; height: d; radius: d / 2; color: "transparent"; border.color: "#d0ffffff"
+            visible: view.brush && !view.panning && (vh.hovered || view.stroking) && doc.ready; parent: view; x: view.cursor.x - d / 2; y: view.cursor.y - d / 2; width: d; height: d; radius: d / 2; color: "transparent"; border.color: "#d0ffffff"
             Rectangle { anchors { fill: parent; margins: 1 } radius: width / 2; color: "transparent"; border.color: "#80000000" }
         }
         Rectangle { // źródło retuszu: skąd pochodzi skóra pod pędzlem
             readonly property rect img: view.zoom >= 0 && view.revision >= 0 ? view.photoRect() : Qt.rect(0, 0, 0, 0)
             readonly property bool point: doc.sourceMode === 1 && !doc.healing
             readonly property real d: view.brushSize * view.zoom / Screen.devicePixelRatio
-            objectName: "sourceMark"; visible: win.mode === "retouch" && rtPanel.usesSource && view.brush && !view.panning && doc.ready && (point || ((doc.sourceMode === 2 || doc.healing) && vh.hovered)); parent: view; width: d; height: d; radius: d / 2; color: "transparent"; border.color: Theme.accent
-            x: (point ? img.x + doc.source.x * img.width : vh.point.position.x + doc.source.x * img.width) - d / 2; y: (point ? img.y + doc.source.y * img.height : vh.point.position.y + doc.source.y * img.height) - d / 2
+            objectName: "sourceMark"; visible: win.mode === "retouch" && rtPanel.usesSource && view.brush && !view.panning && doc.ready && (point || ((doc.sourceMode === 2 || doc.healing) && (vh.hovered || view.stroking))); parent: view; width: d; height: d; radius: d / 2; color: "transparent"; border.color: Theme.accent
+            x: (point ? img.x + doc.source.x * img.width : view.cursor.x + doc.source.x * img.width) - d / 2; y: (point ? img.y + doc.source.y * img.height : view.cursor.y + doc.source.y * img.height) - d / 2
             Rectangle { anchors.centerIn: parent; width: 9; height: 1; color: Theme.accent } Rectangle { anchors.centerIn: parent; width: 1; height: 9; color: Theme.accent }
         }
         Place { id: placer; objectName: "placer"; anchors.fill: view; doc: doc; view: view; visible: win.mode === "edit" && tools.pic && tools.placing && !tools.painting && doc.ready }
